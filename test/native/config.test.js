@@ -19,7 +19,7 @@ test('restore uses the core terminal shell from the configuration, resolved on P
   const { terminalShell, validateConfig } = require('../../native/config');
   const base = { version: 1, stateDir: '/s', opencodeStateDir: '/a', claudeConfigDir: '/c', hc: '/hc',
     session: 'default', intervalMs: 60000 };
-  assert.equal(terminalShell({ ...base, shell: ['/usr/bin/fish', '-l'] }), '/usr/bin/fish');
+  assert.equal(terminalShell({ ...base, shell: ['/bin/sh', '-l'] }), '/bin/sh');
   assert.equal(terminalShell({ ...base, shell: ['sh'] }, { PATH: '/bin' }), '/bin/sh');
   assert.equal(terminalShell(base), null, 'older configurations fall back to the account shell');
   assert.equal(terminalShell({ ...base, shell: ['no-such-shell-x'] }, { PATH: '/bin' }), null);
