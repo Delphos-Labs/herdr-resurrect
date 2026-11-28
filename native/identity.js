@@ -104,7 +104,7 @@ function launchFor(program, argv, env, home = os.homedir()) {
 // wrapper adds the shell's environment without changing which program runs.
 function throughLoginShell(argv, shell = os.userInfo().shell, env = process.env) {
   const name = path.basename(shell || '');
-  if (!path.isAbsolute(shell || '')) return argv;
+  if (!argv.length || !path.isAbsolute(shell || '')) return argv;
   if (name === 'fish') return [shell, '-l', '-c', 'exec $argv', '--', ...resolveProgram(argv, env)];
   if (['sh', 'bash', 'zsh', 'dash', 'ksh'].includes(name)) {
     return [shell, '-l', '-c', 'exec "$@"', name, ...resolveProgram(argv, env)];

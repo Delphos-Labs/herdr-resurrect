@@ -170,7 +170,6 @@ function planInstall({
     installDir: prefix,
     ...(env.HC_SOCKET ? { socket: env.HC_SOCKET } : {}),
   };
-  validateConfig(config);
   const configCore = path.join(configHome, 'herdr-core/config.toml');
   const current = readExisting(configCore);
   // /bin/sh launches the gateway, so a missing Node still opens the plain shell.
@@ -178,6 +177,8 @@ function planInstall({
     '/bin/sh', path.join(prefix, 'bin/native-shell.sh'),
     node, path.join(prefix, 'bin/native-shell.js'), '--config', configFile,
   ], shell);
+  config.shell = patch.original;
+  validateConfig(config);
   const cli = path.join(configHome, 'opencode/cli.json');
   const oldCli = readExisting(cli);
   let preferences;

@@ -102,8 +102,17 @@ async function planRestore(core, snapshot, { host, stateDir, env = process.env, 
     if (byAddress.get(source.terminal)?.state === 'live') {
       throw new Error(`Saved terminal ${source.terminal} is live outside its expected pane.`);
     }
-    if (!['exact', 'tool', 'shell'].includes(program.state)) {
-      throw new Error(`Pane ${pane} has no exact supported restore record.`);
+    if (!program || !['exact', 'tool', 'shell'].includes(program.state)) {
+      // Nothing restorable ran here, such as a log viewer. Keep the layout and
+      // open the core's shell in the saved directory; the preview names why.
+      const cwd = launchDirectory({ cwd: program?.cwd, state: 'shell' });
+      if (!cwd) throw new Error(`No saved working directory exists for pane ${pane}.`);
+      actions.push({
+        action: 'launch', pane, source: source.terminal, space: source.space, tab: source.tab, cwd, argv: [],
+        unrestorable: `${program?.state || 'missing'}: ${program?.reason || 'No saved program record.'}`,
+      });
+      replacements[source.terminal] = `pending-${pane}`;
+      continue;
     }
     const session = program.state === 'exact' ? await verifySession(program, { env }) : undefined;
     if (Number.isFinite(session?.created) && session.created > snapshot.at) {
@@ -143,7 +152,7 @@ async function restore(core, snapshot, { stateDir, host, env = {}, verifySession
       const before = await core.request('doc.get', { name: 'herdr-app' });
       if (before.version !== plan.current.version) throw new Error('Layout changed before launch.');
       const program = snapshot.programs.find(item => item.terminal === action.source);
-      if (program.state === 'exact') {
+      if (program?.state === 'exact' && !action.unrestorable) {
         const checked = await verifySession(program, { env: launchEnv });
         if (!isDeepStrictEqual(checked, action.session)) {
           throw new Error('The saved session changed between preview and launch.');
@@ -157,7 +166,7 @@ async function restore(core, snapshot, { stateDir, host, env = {}, verifySession
         resumed++;
         continue;
       }
-      const launch = launchFor(program, action.argv, env);
+      const launch = action.argv.length ? launchFor(program, action.argv, env) : { argv: [], env };
       const terminal = await core.request('terminal.run', {
         argv: throughLoginShell(launch.argv, shell || undefined, { ...process.env, ...launch.env }), cwd: action.cwd, env: launch.env, no_parent: true, no_notify: true,
         outlive_parent: true, keep: true,

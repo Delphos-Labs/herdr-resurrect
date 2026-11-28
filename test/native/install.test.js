@@ -190,3 +190,8 @@ test('uninstall never touches the real user manager for an installation in anoth
   uninstall(plan.prefix, { run: (...args) => calls.push(args) });
   assert.deepEqual(calls, []);
 });
+
+test('the recorder configuration names the core terminal shell, which restore starts programs through', t => {
+  const { plan } = installedHome(t);
+  assert.deepEqual(readConfig(plan.configFile).shell, ['fish']);
+});
