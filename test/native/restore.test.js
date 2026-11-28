@@ -96,8 +96,6 @@ test('a layout conflict cleans up only terminals created by this restore', async
 test('unknown identities and another host cannot trigger partial execution', async t => {
   const env = setup(t);
   await assert.rejects(planRestore(env.core, env.saved, { ...options(env), host: 'other' }), /another host/);
-  env.saved.programs[1].state = 'unresolved';
-  await assert.rejects(restore(env.core, env.saved, options(env)), /no exact/);
   assert.ok(!env.calls.some(call => call.method === 'terminal.run'));
 });
 
@@ -173,4 +171,30 @@ test('a pane with no existing directory is refused before anything starts', asyn
   env.saved.programs[1].cwd = '/no/such/dir';
   await assert.rejects(restore(env.core, env.saved, options(env)), /No saved working directory exists/);
   assert.ok(!env.calls.some(call => call.method === 'terminal.run'));
+});
+
+test('a pane without a restorable program gets a plain shell and does not block the others', async t => {
+  const env = setup(t);
+  Object.assign(env.saved.programs[1], { state: 'unresolved', reason: 'No process-specific session record.' });
+  delete env.saved.programs[1].session;
+  const plan = await planRestore(env.core, env.saved, options(env));
+  assert.deepEqual(plan.actions.map(action => [action.action, action.argv, action.unrestorable || null]), [
+    ['launch', ['opencode', '-s', 'ses_one'], null],
+    ['launch', [], 'unresolved: No process-specific session record.'],
+  ]);
+  const result = await restore(env.core, env.saved, { ...options(env), shell: '/usr/bin/fish' });
+  assert.equal(result.started, 2);
+  const runs = env.calls.filter(call => call.method === 'terminal.run');
+  assert.deepEqual(runs[1].params.argv, [], 'the core starts its own shell');
+  assert.equal(runs[1].params.cwd, env.directory);
+});
+
+test('a saved plain shell restores as the core shell, not an empty login-shell command', async t => {
+  const env = setup(t);
+  Object.assign(env.saved.programs[0], { state: 'shell' });
+  delete env.saved.programs[0].tool;
+  delete env.saved.programs[0].session;
+  await restore(env.core, env.saved, { ...options(env), shell: '/usr/bin/fish' });
+  const run = env.calls.find(call => call.method === 'terminal.run');
+  assert.deepEqual(run.params.argv, []);
 });

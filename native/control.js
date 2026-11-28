@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { CoreClient } = require('./core');
-const { hostOptions, coreEnv } = require('./config');
+const { hostOptions, coreEnv, terminalShell } = require('./config');
 const {
   SnapshotStore, privateDirectory, readJson, atomicJson, snapshotDigest,
 } = require('./store');
@@ -85,6 +85,7 @@ class HostControl {
       });
       return { ticket, snapshotAt: selected.at, actions: plan.actions.map(action => ({
         action: action.action, pane: action.pane, cwd: action.cwd, ...(action.savedCwd ? { savedCwd: action.savedCwd } : {}),
+        ...(action.unrestorable ? { unrestorable: action.unrestorable } : {}),
         terminal: action.terminal || null, command: action.argv || [],
       })) };
     });
@@ -103,7 +104,7 @@ class HostControl {
         throw new Error('The preview is invalid or expired. Preview again.');
       }
       const report = await this.withCore(core => restore(core, request.snapshot, {
-        stateDir: this.config.stateDir, host: this.options.host,
+        stateDir: this.config.stateDir, host: this.options.host, shell: terminalShell(this.config) || undefined,
         expected: request.expected,
       }));
       const result = {

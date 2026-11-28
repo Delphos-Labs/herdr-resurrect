@@ -18,7 +18,7 @@ function readConfig(file = defaultConfigFile()) {
 function validateConfig(value) {
   if (!value || value.version !== 1) throw new Error('Install or configure the native host recorder first.');
   const fields = new Set(['version', 'stateDir', 'hc', 'intervalMs', 'opencodeStateDir',
-    'claudeConfigDir', 'session', 'socket', 'installDir']);
+    'claudeConfigDir', 'session', 'socket', 'installDir', 'shell']);
   if (Object.keys(value).some(key => !fields.has(key))) throw new Error('Unknown recorder configuration field.');
   for (const key of ['stateDir', 'hc', 'opencodeStateDir', 'claudeConfigDir']) {
     if (typeof value[key] !== 'string' || !path.isAbsolute(value[key]) || /[\0\r\n]/.test(value[key])) {
@@ -29,6 +29,10 @@ function validateConfig(value) {
     || !path.isAbsolute(value.socket) || /[\0\r\n]/.test(value.socket))) throw new Error('Invalid core socket override.');
   if (value.installDir !== undefined && (typeof value.installDir !== 'string'
     || !path.isAbsolute(value.installDir) || /[\0\r\n]/.test(value.installDir))) throw new Error('Invalid package installation directory.');
+  if (value.shell !== undefined && (!Array.isArray(value.shell) || !value.shell.length
+    || value.shell.some(item => typeof item !== 'string' || /[\0\r\n]/.test(item)))) {
+    throw new Error('Invalid core terminal shell.');
+  }
   if (!Number.isInteger(value.intervalMs) || value.intervalMs < 1000 || value.intervalMs > 86400000) {
     throw new Error('Capture interval must be between one second and one day.');
   }
@@ -57,6 +61,14 @@ function hostOptions(config) {
   };
 }
 
+// The shell the core starts in its terminals (the one the gateway wraps).
+// Restore starts programs through it, so they get its configuration.
+function terminalShell(config, env = process.env) {
+  const name = config.shell?.[0];
+  if (!name) return null;
+  try { return executable(name, env); } catch { return null; }
+}
+
 function coreEnv(config, env = process.env) {
   const result = { ...env, HC_SESSION: config.session };
   for (const key of ['HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET', 'HC_SCOPE', 'HC_SOCKET']) delete result[key];
@@ -78,4 +90,4 @@ function executable(name, env = process.env) {
   throw new Error(`Required program is unavailable: ${path.basename(name)}`);
 }
 
-module.exports = { defaultConfigFile, readConfig, validateConfig, hostOptions, coreEnv, executable };
+module.exports = { terminalShell, defaultConfigFile, readConfig, validateConfig, hostOptions, coreEnv, executable };

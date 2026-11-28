@@ -110,3 +110,9 @@ test('the login shell wrapper passes arguments through unchanged and replaces it
     assert.equal(result.stdout.split('\n')[0], '<zero><--resume><a b><-i><$HOME>', shell);
   }
 });
+
+test('an empty command, meaning the default shell, is never wrapped', () => {
+  const { throughLoginShell } = require('../../native/identity');
+  assert.deepEqual(throughLoginShell([], '/usr/bin/fish'), []);
+  assert.deepEqual(throughLoginShell([], '/bin/bash'), []);
+});
