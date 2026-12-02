@@ -10,7 +10,6 @@ const { validateSnapshot } = require('./store');
 const { resumeArgv, launchFor, throughLoginShell } = require('./identity');
 const { toolArgv } = require('./tools');
 const { verifySession: defaultVerifySession, launchDirectory } = require('./sessions');
-const { readPending, requestResume } = require('./pending');
 
 function panes(document) {
   const result = new Map();
@@ -80,21 +79,6 @@ async function planRestore(core, snapshot, { host, stateDir, env = process.env, 
     if (live.length > 1) throw new Error(`More than one live terminal claims pane ${pane}.`);
     if (live.length) {
       replacements[source.terminal] = live[0].address;
-      const pending = stateDir && handshake.core?.id
-        ? readPending(stateDir, live[0], { host, coreId: handshake.core.id }) : null;
-      if (pending) {
-        if (!['exact', 'tool'].includes(program.state)) throw new Error('Waiting pane has no supported saved program.');
-        const session = program.state === 'exact' ? await verifySession(program, { env }) : undefined;
-        const cwd = launchDirectory(program, session);
-        if (!cwd) throw new Error(`No saved working directory exists for pane ${pane}.`);
-        actions.push({
-          action: 'resume-in-place', pane, source: source.terminal, terminal: live[0].address,
-          space: source.space, tab: source.tab, cwd, ...(cwd !== program.cwd ? { savedCwd: program.cwd } : {}),
-          argv: program.state === 'exact' ? resumeArgv(program) : toolArgv(program),
-          pending, ...(session ? { session } : {}),
-        });
-        continue;
-      }
       actions.push({ action: 'keep-live', pane, source: source.terminal, terminal: live[0].address,
         space: source.space, tab: source.tab });
       continue;
@@ -114,19 +98,27 @@ async function planRestore(core, snapshot, { host, stateDir, env = process.env, 
       replacements[source.terminal] = `pending-${pane}`;
       continue;
     }
-    const session = program.state === 'exact' ? await verifySession(program, { env }) : undefined;
-    if (Number.isFinite(session?.created) && session.created > snapshot.at) {
-      throw new Error('The conversation was created after this snapshot; refusing an empty replacement.');
-    }
-    const cwd = launchDirectory(program, session);
-    if (!cwd) throw new Error(`No saved working directory exists for pane ${pane}.`);
-    actions.push({
-      action: 'launch', pane, source: source.terminal, space: source.space, tab: source.tab,
-      cwd, ...(cwd !== program.cwd ? { savedCwd: program.cwd } : {}), argv: program.state === 'exact' ? resumeArgv(program)
-        : program.state === 'shell' ? [] : toolArgv(program),
-      ...(session ? { session } : {}),
-    });
     replacements[source.terminal] = `pending-${pane}`;
+    const base = { action: 'launch', pane, source: source.terminal, space: source.space, tab: source.tab };
+    // One pane that cannot be restored must not stop the others. It opens a
+    // shell in its saved folder, and the action names the reason.
+    try {
+      const session = program.state === 'exact' ? await verifySession(program, { env }) : undefined;
+      if (Number.isFinite(session?.created) && session.created > snapshot.at) {
+        throw new Error('The conversation was created after this snapshot; refusing an empty replacement.');
+      }
+      const cwd = launchDirectory(program, session);
+      if (!cwd) throw new Error(`No saved working directory exists for pane ${pane}.`);
+      actions.push({
+        ...base, cwd, ...(cwd !== program.cwd ? { savedCwd: program.cwd } : {}),
+        argv: program.state === 'exact' ? resumeArgv(program) : program.state === 'shell' ? [] : toolArgv(program),
+        ...(session ? { session } : {}),
+      });
+    } catch (error) {
+      const cwd = launchDirectory({ cwd: program.cwd, state: 'shell' });
+      if (!cwd) throw new Error(`No saved working directory exists for pane ${pane}.`);
+      actions.push({ ...base, cwd, argv: [], unrestorable: `${program.tool || program.state}: ${error.message}` });
+    }
   }
   mergeLayout(snapshot.layout, current.value, replacements);
   return { current, actions, replacements, coreId: handshake.core?.id || null };
@@ -139,7 +131,6 @@ async function restore(core, snapshot, { stateDir, host, env = {}, verifySession
   });
   const run = randomUUID();
   const created = [];
-  let resumed = 0;
   let committed = false;
   try {
     const launchEnv = { ...process.env, ...env };
@@ -148,7 +139,7 @@ async function restore(core, snapshot, { stateDir, host, env = {}, verifySession
       throw new Error('The core or layout changed after preview. Preview again.');
     }
     for (const action of plan.actions) {
-      if (!['launch', 'resume-in-place'].includes(action.action)) continue;
+      if (action.action !== 'launch') continue;
       const before = await core.request('doc.get', { name: 'herdr-app' });
       if (before.version !== plan.current.version) throw new Error('Layout changed before launch.');
       const program = snapshot.programs.find(item => item.terminal === action.source);
@@ -157,14 +148,6 @@ async function restore(core, snapshot, { stateDir, host, env = {}, verifySession
         if (!isDeepStrictEqual(checked, action.session)) {
           throw new Error('The saved session changed between preview and launch.');
         }
-      }
-      if (action.action === 'resume-in-place') {
-        const terminal = await core.request('terminal.get', { terminal: action.terminal });
-        const pending = readPending(stateDir, terminal, { host, coreId: plan.coreId });
-        if (!pending || pending.nonce !== action.pending.nonce) throw new Error('Waiting recovery process changed.');
-        requestResume(stateDir, pending, program);
-        resumed++;
-        continue;
       }
       const launch = action.argv.length ? launchFor(program, action.argv, env) : { argv: [], env };
       const terminal = await core.request('terminal.run', {
@@ -192,7 +175,7 @@ async function restore(core, snapshot, { stateDir, host, env = {}, verifySession
         labels.push({ terminal: action.terminal, error: error.message });
       }
     }
-    return { actions: plan.actions, started: created.length + resumed, resumedInPlace: resumed, verified: false, labels };
+    return { actions: plan.actions, started: created.length, labels };
   } catch (error) {
     if (!committed) {
       const cleanupErrors = [];
@@ -209,7 +192,6 @@ async function restore(core, snapshot, { stateDir, host, env = {}, verifySession
       }
       if (cleanupErrors.length) error.cleanup = cleanupErrors;
     }
-    if (resumed) error.resumedInPlace = resumed;
     throw error;
   } finally {
     await release();

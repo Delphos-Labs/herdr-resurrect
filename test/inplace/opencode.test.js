@@ -7,14 +7,14 @@ const path = require('node:path');
 const os = require('node:os');
 const { isolatedCore, duringFileEvent } = require('../integration/helpers');
 const { observeOutput } = require('../integration/observe');
-const { SnapshotStore, snapshotDigest } = require('../../native/store');
+const { SnapshotStore } = require('../../native/store');
 const { executable, hostOptions } = require('../../native/config');
 const { captureLocal } = require('../../native/capture');
 const { restore } = require('../../native/restore');
 const { verifySession } = require('../../native/sessions');
 const { layout } = require('../native/fixtures');
 
-test('an existing real OpenCode conversation resumes in the same kept terminal after approval',
+test('an existing real OpenCode conversation resumes in the same kept terminal with no approval',
   { timeout: 60000 }, async t => {
     const file = process.env.HERDR_BASELINE_RECEIPT;
     const base = path.resolve(__dirname, '../../.local/acceptance') + path.sep;
@@ -66,24 +66,23 @@ test('an existing real OpenCode conversation resumes in the same kept terminal a
     const store = new SnapshotStore(stateDir);
     store.save({ ...saved, boot: 'before-test-boot' });
     const selected = store.load();
-    fs.mkdirSync(path.join(stateDir, 'pending'), { recursive: true });
-    const pendingFile = path.join(stateDir, 'pending', `${terminal.address}.json`);
-    await duringFileEvent(pendingFile, async () => process.kill(terminal.pid, 'SIGKILL'));
-    const pending = JSON.parse(fs.readFileSync(pendingFile));
-    const report = await restore(core.client, selected, { stateDir, host: options.host });
-    assert.equal(report.resumedInPlace, 1);
-    const nextRecord = path.join(agents, `opencode-${pending.pid}.json`);
-    await duringFileEvent(nextRecord, async () => {}, () =>
-      JSON.parse(fs.readFileSync(nextRecord)).session_id === baseline.session, 15000);
+    fs.mkdirSync(path.join(stateDir, 'recovery'), { recursive: true });
+    const recoveryFile = path.join(stateDir, 'recovery', `${terminal.address}.json`);
+    await duringFileEvent(recoveryFile, async () => process.kill(terminal.pid, 'SIGKILL'));
+    const recovery = JSON.parse(fs.readFileSync(recoveryFile));
     await observeOutput(core.hc, core.env, terminal.address, text => text.includes(baseline.marker), 30000);
     const actual = await core.client.request('terminal.get', { terminal: terminal.address });
-    assert.equal(actual.pid, pending.pid);
+    assert.equal(actual.pid, recovery.pid);
     assert.equal(actual.address, terminal.address);
     assert.notEqual(actual.pid, terminal.pid);
-    const fresh = await captureLocal(core.client, options);
+    let fresh;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      fresh = await captureLocal(core.client, options);
+      if (fresh.programs[0].state === 'exact') break;
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
     assert.equal(fresh.programs[0].session, baseline.session);
-    assert.equal(fresh.programs[0].observed, undefined);
-    assert.equal(store.save(fresh).reason, 'recovery-pending');
-    assert.equal(store.save(fresh, { reconciledAgainst: snapshotDigest(selected) }).saved, true);
+    assert.equal(store.save(fresh).saved, true, 'saving continues without a verification step');
+    assert.equal(store.load().programs[0].observed, undefined);
     assert.equal((await restore(core.client, selected, { stateDir, host: options.host })).started, 0);
   });

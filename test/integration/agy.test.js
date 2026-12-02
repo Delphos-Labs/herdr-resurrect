@@ -10,7 +10,7 @@ const { layout } = require('../native/fixtures');
 const { captureLocal } = require('../../native/capture');
 const { restore } = require('../../native/restore');
 const { verifySession } = require('../../native/sessions');
-const { SnapshotStore, assertRecovered } = require('../../native/store');
+const { SnapshotStore } = require('../../native/store');
 
 test('kernel-held agy identities survive process loss without mixing same-directory conversations',
   { timeout: 30000 }, async t => {
@@ -63,7 +63,6 @@ test('kernel-held agy identities survive process loss without mixing same-direct
       duringFileEvent(path.join(ready, sessions[1]), () => restore(core.client, saved, restoreOptions)));
     assert.equal(result.started, 2);
     const recovered = await captureLocal(core.client, options);
-    assertRecovered(saved, recovered);
     assert.deepEqual(recovered.programs.map(p => p.session), sessions);
     assert.equal((await restore(core.client, saved, restoreOptions)).started, 0);
   });

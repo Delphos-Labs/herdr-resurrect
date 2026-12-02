@@ -62,7 +62,6 @@ export default class Resurrect extends View {
           try {
             const failure = JSON.parse(message);
             message = failure.error || message;
-            if (failure.resumedInPlace) message += ` ${failure.resumedInPlace} programs may already have resumed; preview again.`;
           } catch {}
           throw new Error(message);
         }
@@ -107,7 +106,7 @@ export default class Resurrect extends View {
     return v_flex().size_full().min_h(0).p(18).gap(12).bg(t.surface).text_color(t.foreground)
       .child(div().text_size(19).font_semibold().child("Herdr Resurrect"))
       .child(div().text_size(12).text_color(t.muted)
-        .child("Host-owned snapshots. Restore requires a reviewed preview. No automatic task execution."))
+        .child("Lost programs and a lost layout come back by themselves. This panel shows status. Manual restore is for an older snapshot."))
       .child(h_flex().gap(6).children(unique.map((machine, index) =>
         button(`host-${index}`, machine ?? "This computer", !this.busy, cx => {
           this.machine = machine;
@@ -126,14 +125,15 @@ export default class Resurrect extends View {
       .when(Boolean(saved?.unresolved), element => element.child(div().text_size(12).text_color(t.ansi4)
         .child(`${saved.unresolved} saved identities are unresolved or retained from earlier captures.`)))
       .when(Boolean(health?.pending), element => element.child(div().text_size(12).text_color(t.ansi4)
-        .child(`Saved work is protected: ${health.pending}. Verify recovery before normal saving resumes.`)))
+        .child(`Saving is on hold: ${health.pending}. The core shows none of the saved panes. Preview and restore them here.`)))
+      .children((saved?.waiting || []).map(item => div().text_size(12).text_color(t.blocked)
+        .child(`${item.terminal} · ${item.tool} is not running. ${item.problem || ""}`)))
       .when(Boolean(health?.error || this.error), element => element.child(div().text_size(12).text_color(t.blocked)
         .child(this.error || health.error)))
       .child(h_flex().gap(6)
         .child(button("save", "Save now", !this.busy, cx => this.invoke("capture", [], cx)))
         .child(button("snapshots", "Snapshots", !this.busy, cx => this.invoke("list", [], cx)))
-        .child(button("preview", "Preview latest", !this.busy, cx => this.invoke("preview", [], cx)))
-        .child(button("verify", "Verify recovery", !this.busy, cx => this.invoke("reconcile", [], cx))))
+        .child(button("preview", "Preview latest", !this.busy, cx => this.invoke("preview", [], cx))))
       .child(v_flex().flex_1().min_h(0).gap(8).overflow_y_scrollbar()
         .children(this.snapshots.map((snapshot, index) =>
           button(`snapshot-${index}`, `${stamp(snapshot.at)} · ${snapshot.programs} programs`, !this.busy,
@@ -151,11 +151,9 @@ export default class Resurrect extends View {
             this.invoke("restore", ["--ticket", this.preview.ticket], cx);
           })))
         .when(Boolean(report), element => element.child(div().p(8).text_size(12)
-          .child(report?.verified ? "Recovery verified. Normal recording can resume."
-            : report?.started !== undefined
-              ? `Started ${report.started} programs. Verification is still required.`
-              : report?.pending ? `Snapshot remains protected: ${report.pending}`
-                : "Snapshot saved."))))
+          .child(report?.started !== undefined ? `Started ${report.started} programs.`
+            : report?.pending ? `Saving is on hold: ${report.pending}`
+              : "Snapshot saved."))))
       .when(this.busy, element => element.child(div().text_size(11).text_color(t.dim).child("Working…")));
   }
 }

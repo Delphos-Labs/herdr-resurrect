@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID, createHash } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const lockfile = require('proper-lockfile');
 const { validateLayout } = require('./layout');
 
@@ -78,48 +78,21 @@ function validateSnapshot(value) {
   return value;
 }
 
-function snapshotDigest(value) {
-  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// Each pane's program record, keyed by the pane's layout identity. A pane
+// keeps its identity when a restore gives it a new terminal.
+function panePrograms(snapshot) {
+  const byTerminal = new Map(snapshot.programs.map(program => [program.terminal, program]));
+  const byPane = new Map();
+  function visit(node) {
+    if (node.type === 'block') byPane.set(node.id, byTerminal.get(node.content.terminal));
+    else node.children.forEach(visit);
+  }
+  for (const space of snapshot.layout.spaces) for (const tab of space.tabs) visit(tab.root);
+  return byPane;
 }
 
-function assertRecovered(saved, fresh) {
-  const programs = snapshot => {
-    const byTerminal = new Map(snapshot.programs.map(program => [program.terminal, program]));
-    const byPane = new Map();
-    function visit(node) {
-      if (node.type === 'block') byPane.set(node.id, byTerminal.get(node.content.terminal));
-      else node.children.forEach(visit);
-    }
-    for (const space of snapshot.layout.spaces) for (const tab of space.tabs) visit(tab.root);
-    return byPane;
-  };
-  const current = programs(fresh);
-  for (const [pane, wanted] of programs(saved)) {
-    const actual = current.get(pane);
-    if (!actual || actual.observed || actual.state !== wanted.state) {
-      throw new Error(`Recovery is not verified for pane ${pane}.`);
-    }
-    if (wanted.state === 'shell') continue;
-    if (!['exact', 'tool'].includes(wanted.state) || actual.tool !== wanted.tool
-      || path.resolve(actual.cwd || '/') !== path.resolve(wanted.cwd || '/')) {
-      throw new Error(`Saved program is not verified for pane ${pane}.`);
-    }
-    if (wanted.state === 'exact' && actual.session !== wanted.session) {
-      throw new Error(`Conversation changed for pane ${pane}.`);
-    }
-    if (wanted.sessionCreated !== undefined && actual.sessionCreated !== wanted.sessionCreated) {
-      throw new Error(`Conversation instance changed for pane ${pane}.`);
-    }
-    if (wanted.tool === 'tuicr'
-      && (wanted.review?.session.id !== actual.review?.session.id
-        || wanted.review?.sha256 !== actual.review?.sha256)) {
-      throw new Error(`Review identity changed for pane ${pane}.`);
-    }
-    if (wanted.tool === 'gh-dash' && JSON.stringify(wanted.config) !== JSON.stringify(actual.config)) {
-      throw new Error(`Dashboard configuration changed for pane ${pane}.`);
-    }
-  }
-}
+const restorable = program => ['exact', 'tool'].includes(program?.state);
+const sameProcess = (a, b) => Boolean(a && b) && a.pid === b.pid && a.start === b.start;
 
 class SnapshotStore {
   constructor(directory, { retain = 60, beforeRename } = {}) {
@@ -130,19 +103,30 @@ class SnapshotStore {
     privateDirectory(directory);
   }
 
+  // The newest valid state. A damaged last.json falls back to the newest
+  // readable retained snapshot, so one bad file cannot stop recovery or saving.
   load() {
-    const value = readJson(path.join(this.directory, 'last.json'));
-    return value === null ? null : validateSnapshot(value);
+    try {
+      const value = readJson(path.join(this.directory, 'last.json'));
+      return value === null ? null : validateSnapshot(value);
+    } catch (error) {
+      const retained = this.list()[0];
+      if (!retained) throw error;
+      return retained.snapshot;
+    }
   }
 
   list() {
     return fs.readdirSync(this.directory)
       .filter(file => /^snapshot-\d+-[a-f0-9-]+\.json$/.test(file))
-      .map(file => ({ name: file, snapshot: validateSnapshot(readJson(path.join(this.directory, file))) }))
+      .flatMap(file => {
+        try { return [{ name: file, snapshot: validateSnapshot(readJson(path.join(this.directory, file))) }]; }
+        catch { return []; }
+      })
       .sort((a, b) => b.snapshot.at - a.snapshot.at);
   }
 
-  save(value, { reconciledAgainst } = {}) {
+  save(value) {
     validateSnapshot(value);
     const release = lockfile.lockSync(this.directory, {
       lockfilePath: path.join(this.directory, '.capture.lock'), stale: 10000, update: 5000,
@@ -151,36 +135,46 @@ class SnapshotStore {
       const previous = this.load();
       if (previous && previous.host !== value.host) throw new Error('Snapshot host identity changed.');
       if (previous && value.at <= previous.at) throw new Error('Capture is older than the saved state.');
-      const protectedWork = previous?.programs.some(p => p.state !== 'shell');
-      const recoveryShells = value.programs.every(p => p.state === 'shell');
       const ended = new Map((value.ended || []).map(item => [item.terminal, item]));
-      const intentionallyClosed = previous && previous.boot === value.boot
-        && previous.programs.filter(program => program.state !== 'shell').every(program => {
-          const terminal = ended.get(program.terminal);
-          return terminal && (terminal.reason === 'killed'
-            || terminal.reason === 'exited' && terminal.exitCode === 0);
-        });
-      if (reconciledAgainst) {
-        if (!previous || snapshotDigest(previous) !== reconciledAgainst) {
-          throw new Error('The saved recovery state changed; verify again.');
-        }
-        assertRecovered(previous, value);
+      // Herdr Core treats an exit with a code and a kill as final.
+      const closed = terminal => {
+        const end = ended.get(terminal);
+        return Boolean(end) && (end.reason === 'killed' || end.reason === 'exited' && end.exitCode === 0);
+      };
+      const targets = new Map([...(previous ? panePrograms(previous) : [])].filter(([, program]) => restorable(program)));
+      const fresh = panePrograms(value);
+      // A core that lost its own state shows none of the saved panes. That is
+      // lost layout, not the user's choice, so the saved work stays.
+      const restarted = previous && (previous.boot !== value.boot || previous.core?.id !== value.core?.id);
+      if (restarted && targets.size && ![...targets.keys()].some(pane => fresh.has(pane))
+        && ![...targets.values()].every(program => closed(program.terminal))) {
+        return { saved: false, reason: 'layout-lost', snapshot: previous };
       }
-      if (previous && previous.boot !== value.boot && protectedWork && !reconciledAgainst) {
-        return { saved: false, reason: 'recovery-pending', snapshot: previous };
-      }
-      if (protectedWork && recoveryShells && !intentionallyClosed) {
-        return { saved: false, reason: 'empty-state-needs-confirmation', snapshot: previous };
-      }
-      const known = new Map((previous?.programs || []).map(program => [program.terminal, program]));
+      const paneOf = new Map([...fresh].map(([pane, program]) => [program.terminal, pane]));
       value = {
         ...value,
         programs: value.programs.map(program => {
-          const saved = known.get(program.terminal);
-          if (!['exact', 'tool'].includes(saved?.state) || ['exact', 'tool'].includes(program.state)) return program;
+          const saved = targets.get(paneOf.get(program.terminal));
+          if (!saved || restorable(program)) return program;
+          // The saved program ended while its terminal survived, the user
+          // closed the terminal, or the recovered program exited cleanly.
+          // Each is the user's choice, so the pane's new state replaces it.
+          // A recovered program that ended with an error after it was last
+          // seen running was lost again, so its exit code decides first.
+          const gone = ['shell', 'unsupported'].includes(program.state);
+          const exit = program.recovery?.exitAt >= (saved.verified_at ?? previous.at) ? program.recovery.exit : undefined;
+          const ended = exit !== undefined ? exit === 0 : sameProcess(saved.root, program.root);
+          // The same conversation already runs in another pane. Keeping this
+          // target would start it a second time at the next loss.
+          const elsewhere = saved.state === 'exact' && value.programs.some(other => other !== program
+            && other.state === 'exact' && other.tool === saved.tool && other.session === saved.session);
+          if (closed(program.terminal) || closed(saved.terminal) || elsewhere || gone && ended) return program;
+          // Otherwise the program was lost. Keep what to restore, and record
+          // what the pane shows now beside it.
           return {
-            ...saved, verified_at: saved.verified_at ?? previous.at,
-            observed: { state: program.state, reason: program.reason },
+            ...saved, terminal: program.terminal, verified_at: saved.verified_at ?? previous.at,
+            observed: { state: program.state, reason: program.reason,
+              ...(program.recovery ? { recovery: program.recovery } : {}) },
           };
         }),
       };
@@ -199,5 +193,5 @@ class SnapshotStore {
 }
 
 module.exports = {
-  SnapshotStore, validateSnapshot, privateDirectory, readJson, atomicJson, snapshotDigest, assertRecovered,
+  SnapshotStore, validateSnapshot, privateDirectory, readJson, atomicJson, panePrograms,
 };

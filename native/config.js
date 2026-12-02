@@ -58,6 +58,7 @@ function hostOptions(config) {
   return {
     host, boot: fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(),
     opencodeStateDir: config.opencodeStateDir, claudeConfigDir: config.claudeConfigDir,
+    stateDir: config.stateDir,
   };
 }
 

@@ -68,7 +68,6 @@ test('second restore preserves live terminals and starts no duplicates', async t
   const config = options(env);
   const first = await restore(env.core, env.saved, config);
   assert.equal(first.started, 2);
-  assert.equal(first.verified, false);
   const second = await restore(env.core, env.saved, config);
   assert.equal(second.started, 0);
   assert.ok(second.actions.every(action => action.action === 'keep-live'));
@@ -166,11 +165,15 @@ test('an existing saved directory wins over the session start directory', async 
   assert.ok(plan.actions.every(action => action.cwd === env.directory && !('savedCwd' in action)));
 });
 
-test('a pane with no existing directory is refused before anything starts', async t => {
+test('one pane that cannot be restored opens a shell and does not stop the others', async t => {
   const env = setup(t);
   env.saved.programs[1].cwd = '/no/such/dir';
-  await assert.rejects(restore(env.core, env.saved, options(env)), /No saved working directory exists/);
-  assert.ok(!env.calls.some(call => call.method === 'terminal.run'));
+  const plan = await planRestore(env.core, env.saved, options(env));
+  assert.deepEqual(plan.actions[0].argv, ['opencode', '-s', 'ses_one']);
+  assert.deepEqual(plan.actions[1].argv, []);
+  assert.match(plan.actions[1].unrestorable, /claude: No saved working directory exists/);
+  const result = await restore(env.core, env.saved, options(env));
+  assert.equal(result.started, 2);
 });
 
 test('a pane without a restorable program gets a plain shell and does not block the others', async t => {

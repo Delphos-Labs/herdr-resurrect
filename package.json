@@ -13,6 +13,7 @@
     "native/",
     "bin/native-*.js",
     "bin/native-shell.sh",
+    "bin/native-resume.sh",
     "bin/herdr-resurrect",
     "mods/resurrect/",
     "integrations/opencode/",

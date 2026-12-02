@@ -5,11 +5,26 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { CoreClient } = require('./core');
 const { hostOptions, coreEnv, terminalShell } = require('./config');
-const {
-  SnapshotStore, privateDirectory, readJson, atomicJson, snapshotDigest,
-} = require('./store');
+const { SnapshotStore, privateDirectory, readJson, atomicJson } = require('./store');
 const { captureLocal, processStart } = require('./capture');
 const { planRestore, restore } = require('./restore');
+
+// One recorder cycle: capture, then save. When Herdr Core lost its own state,
+// the saved layout and programs are started again first, with no approval.
+// A reopened tab that the user closed in the last interval is accepted.
+async function record(core, store, options, config, env) {
+  let snapshot = await captureLocal(core, options);
+  let result = store.save(snapshot);
+  if (result.reason !== 'layout-lost') return { snapshot, result };
+  const report = await restore(core, result.snapshot, {
+    stateDir: config.stateDir, host: options.host, shell: terminalShell(config) || undefined, env,
+  });
+  const restored = { at: Date.now(), boot: options.boot, automatic: true, started: report.started, labelErrors: report.labels };
+  atomicJson(config.stateDir, 'last-restore.json', restored);
+  snapshot = await captureLocal(core, options);
+  result = store.save(snapshot);
+  return { snapshot, result, restored };
+}
 
 class HostControl {
   constructor(config, { connect } = {}) {
@@ -24,9 +39,6 @@ class HostControl {
     let health = readJson(path.join(this.config.stateDir, 'health.json'));
     const receipt = readJson(path.join(this.config.stateDir, 'last-restore.json'));
     const lastRestore = receipt?.boot === this.options.boot ? receipt : null;
-    if (lastRestore?.verified && lastRestore.snapshotAt === saved?.at && saved.boot === this.options.boot && health) {
-      health = { ...health, pending: null };
-    }
     let recorderActive = false;
     try {
       recorderActive = Boolean(health && health.boot === this.options.boot
@@ -40,6 +52,14 @@ class HostControl {
         at: saved.at, boot: saved.boot, programs: saved.programs.length,
         unresolved: saved.programs.filter(item => item.observed
           || ['unresolved', 'unsupported'].includes(item.state)).length,
+        // Panes whose saved program is not running. Each keeps its target.
+        waiting: saved.programs.filter(item => item.observed).map(item => ({
+          terminal: item.terminal, tool: item.tool, ...(item.session ? { session: item.session } : {}),
+          cwd: item.cwd || null, shows: item.observed.state,
+          problem: item.observed.recovery?.error
+            || (item.observed.recovery?.exit !== undefined ? `Exited with code ${item.observed.recovery.exit}.` : null)
+            || item.observed.reason || null,
+        })),
       } : null,
     };
   }
@@ -108,8 +128,7 @@ class HostControl {
         expected: request.expected,
       }));
       const result = {
-        at: Date.now(), boot: this.options.boot, started: report.started, resumedInPlace: report.resumedInPlace,
-        verified: false, labelErrors: report.labels,
+        at: Date.now(), boot: this.options.boot, started: report.started, labelErrors: report.labels,
       };
       atomicJson(this.config.stateDir, 'last-restore.json', result);
       return result;
@@ -117,19 +136,6 @@ class HostControl {
       fs.unlinkSync(claimed);
     }
   }
-
-  async reconcile() {
-    const saved = this.store.load();
-    if (!saved) throw new Error('There is no saved recovery state to verify.');
-    return this.withCore(async core => {
-      const fresh = await captureLocal(core, this.options);
-      const result = this.store.save(fresh, { reconciledAgainst: snapshotDigest(saved) });
-      atomicJson(this.config.stateDir, 'last-restore.json', {
-        at: Date.now(), boot: this.options.boot, verified: true, snapshotAt: result.snapshot.at,
-      });
-      return { verified: true, at: result.snapshot.at };
-    });
-  }
 }
 
-module.exports = { HostControl };
+module.exports = { HostControl, record };

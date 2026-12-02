@@ -1,6 +1,6 @@
 # Native Herdr port
 
-This is an experimental native port, not an installed recovery plugin.
+This is the native port. It is installed on WSL and the Coder host through the dotfiles mise pin.
 The live recorder and identity adapter currently support Linux, including
 Debian under Windows Subsystem for Linux and the Coder host.
 
@@ -16,11 +16,14 @@ Debian under Windows Subsystem for Linux and the Coder host.
 - A guarded restore executor with canonical commands and duplicate prevention.
 - Capture and restore adapters for full-file tuicr reviews, `btop` and dashboards.
 
-The recorder does not relaunch programs. The separate restore executor is under
-acceptance testing. Real Linux core-loss tests passed for Claude, OpenCode,
+Lost programs restart by themselves. Herdr Core reruns the shell hook for a kept
+terminal that lost its program, and the hook starts the saved program there.
+No preview, approval or panel is needed. See
+[the design record](../plan/auto-recovery.md). The recorder starts programs in one case only: Herdr Core lost its own state, and
+the recorder then restores the saved layout by itself. The restore command stays for an older snapshot. Real Linux core-loss tests passed for Claude, OpenCode,
 tuicr, btop and gh-dash; see [the results](../plan/checkpoint_2_results.md).
-No service installer or Herdr mod UI is present yet.
-Do not replace the installed plugin or restart live agents.
+The service installer and a status panel exist. Never test recovery by
+stopping the live core or its agents.
 
 The new OpenCode tracker records process-start evidence. Old tracker files
 without this evidence are refused, rather than trusted after process-ID reuse.

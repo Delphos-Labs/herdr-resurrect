@@ -9,6 +9,7 @@ const { CoreClient } = require('../native/core');
 const { SnapshotStore, readJson, atomicJson } = require('../native/store');
 const { readConfig, hostOptions, coreEnv } = require('../native/config');
 const { captureLocal, processStart } = require('../native/capture');
+const { record } = require('../native/control');
 
 async function main() {
   const { values } = parseArgs({
@@ -37,6 +38,7 @@ async function main() {
   let health = readJson(path.join(config.stateDir, 'health.json')) || {};
   const environment = values.config ? coreEnv(config) : process.env;
   let stopped = false;
+  let restores = 0;
   let timer;
   let wake;
   let core;
@@ -52,8 +54,11 @@ async function main() {
     do {
       try {
         core = new CoreClient({ binary: config.hc, env: environment });
-        const snapshot = await captureLocal(core, options);
-        const result = store.save(snapshot);
+        // A failed automatic restore is tried again, three times at most.
+        const { snapshot, result, restored } = restores < 3
+          ? await record(core, store, options, config).catch(error => { restores += 1; throw error; })
+          : await captureLocal(core, options).then(fresh => ({ snapshot: fresh, result: store.save(fresh) }));
+        if (result.saved) restores = 0;
         health = {
           version: 1, host: options.host, boot: options.boot, pid: process.pid, start: processStart(process.pid),
           attemptedAt: Date.now(), capturedAt: snapshot.at,
@@ -63,6 +68,7 @@ async function main() {
         atomicJson(config.stateDir, 'health.json', health);
         process.stdout.write(JSON.stringify({
           saved: result.saved, reason: result.reason, at: result.snapshot.at,
+          ...(restored ? { restored: restored.started } : {}),
           exact: result.snapshot.programs.filter(program => program.state === 'exact').length,
         }) + '\n');
       } catch (error) {
