@@ -8,6 +8,7 @@ const { validateLayout } = require('./layout');
 const { readIdentity } = require('./identity');
 const { captureTool, listReviews } = require('./tools');
 const { processStart } = require('./process');
+const { readRecovery } = require('./recovery');
 
 const execute = promisify(execFile);
 const AGENTS = new Set(['opencode', 'claude', 'agy']);
@@ -78,9 +79,15 @@ async function captureLocal(core, options) {
     if (!terminal || terminal.state !== 'live') {
       return { terminal: address, state: 'unresolved', reason: 'Terminal is not live.' };
     }
+    // The terminal's own process. It outlives a program started from its
+    // shell, and changes when Herdr Core replaces a lost program.
+    let root;
+    try { root = { pid: terminal.pid, start: processStart(terminal.pid) }; } catch { /* it ended during capture */ }
+    const recovery = root && options.stateDir ? readRecovery(options.stateDir, address, root) : null;
+    const facts = { ...(root ? { root } : {}), ...(recovery ? { recovery } : {}) };
     const candidates = panePrograms(terminal.pid, inventory);
     if (candidates.length > 1) {
-      return { terminal: address, state: 'unresolved', reason: 'More than one supported program shares this pane.' };
+      return { terminal: address, state: 'unresolved', reason: 'More than one supported program shares this pane.', ...facts };
     }
     if (!candidates.length) {
       const row = inventory.byPid.get(terminal.foreground?.pid || terminal.pid);
@@ -88,7 +95,7 @@ async function captureLocal(core, options) {
         && !(inventory.children.get(row.pid) || []).length;
       return { terminal: address, state: shell ? 'shell' : 'unsupported',
         cwd: terminal.foreground?.cwd || terminal.cwd,
-        reason: shell ? 'Recovery or idle shell.' : 'No supported program was identified.' };
+        reason: shell ? 'Recovery or idle shell.' : 'No supported program was identified.', ...facts };
     }
       const candidate = candidates[0];
     try {
@@ -100,12 +107,12 @@ async function captureLocal(core, options) {
         : await captureTool(fs.readFileSync(`/proc/${candidate.pid}/cmdline`, 'utf8')
           .split('\0').filter(Boolean), cwd, toolOptions);
       if (processStart(candidate.pid) !== start) throw new Error('Process changed during capture.');
-      return { terminal: address, cwd, ...identity,
+      return { terminal: address, cwd, ...identity, ...(root ? { root } : {}),
         ...(profile ? { profile: profile.directory, profileExplicit: profile.explicit } : {}),
         ...(['exact', 'tool'].includes(identity.state) ? { verified_at: at } : {}) };
     } catch (error) {
       return { terminal: address, state: 'unresolved',
-        reason: `Process inspection failed: ${error.code || error.message}` };
+        reason: `Process inspection failed: ${error.code || error.message}`, ...facts };
     }
   }));
   const after = await core.request('doc.get', { name: 'herdr-app' });

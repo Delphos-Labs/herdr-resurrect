@@ -124,7 +124,7 @@ function packageFiles(packageRoot) {
   for (const item of [
     'native', 'integrations/opencode', 'mods/resurrect', 'LICENSE', 'package.json',
     'bin/native-control.js', 'bin/native-recorder.js', 'bin/native-shell.js', 'bin/native-shell.sh',
-    'bin/native-install.js', 'bin/herdr-resurrect',
+    'bin/native-resume.sh', 'bin/native-install.js', 'bin/herdr-resurrect',
   ]) visit(item);
   // A release tarball bundles its dependencies but never carries the lock file.
   if (!fs.existsSync(path.join(packageRoot, 'package-lock.json'))) {

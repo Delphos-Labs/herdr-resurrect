@@ -1,6 +1,6 @@
 {
   "name": "herdr-resurrect",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "tmux-resurrect for herdr: snapshot workspaces/tabs/panes/commands/agents and restore them after a crash or reboot.",
   "license": "MIT",
   "engines": {
@@ -13,6 +13,7 @@
     "native/",
     "bin/native-*.js",
     "bin/native-shell.sh",
+    "bin/native-resume.sh",
     "bin/herdr-resurrect",
     "mods/resurrect/",
     "integrations/opencode/",

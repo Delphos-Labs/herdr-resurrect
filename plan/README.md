@@ -4,7 +4,8 @@ This directory records the native-mod port of the Delphos Herdr recovery fork.
 
 | File | Purpose | Read when |
 |---|---|---|
-| [plan.md](plan.md) | Scope, design, risks and proposed checks | Approving work or starting a checkpoint |
+| [auto-recovery.md](auto-recovery.md) | Design record for unattended recovery; where everything is installed | Changing recovery behaviour, or finding this project |
+| [plan.md](plan.md) | Scope, design, risks and proposed checks. Its approval policy is replaced by auto-recovery.md | Approving work or starting a checkpoint |
 | [checkpoint-index.md](checkpoint-index.md) | Current progress | Resuming work |
 | [prior-art.md](prior-art.md) | Sources and verified compatibility limits | Checking a design claim |
 | [checkpoint_1_results.md](checkpoint_1_results.md) | Linux feasibility proof and remaining limits | Reviewing checkpoint 1 or starting checkpoint 2 |

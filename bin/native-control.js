@@ -10,9 +10,9 @@ async function main() {
     options: { config: { type: 'string' }, snapshot: { type: 'string' }, ticket: { type: 'string' } },
     allowPositionals: true,
   });
-  if (positionals.length !== 1) throw new Error('Choose status, list, capture, preview, restore or reconcile.');
+  if (positionals.length !== 1) throw new Error('Choose status, list, capture, preview or restore.');
   const action = positionals[0];
-  if (!['status', 'list', 'capture', 'preview', 'restore', 'reconcile'].includes(action)) {
+  if (!['status', 'list', 'capture', 'preview', 'restore'].includes(action)) {
     throw new Error('Unknown native recovery operation.');
   }
   if (values.snapshot && action !== 'preview' || values.ticket && action !== 'restore') {
@@ -24,13 +24,11 @@ async function main() {
     : action === 'list' ? host.snapshots()
       : action === 'capture' ? await host.capture()
         : action === 'preview' ? await host.preview(values.snapshot)
-          : action === 'restore' ? await host.restore(values.ticket)
-            : await host.reconcile();
+          : await host.restore(values.ticket);
   process.stdout.write(JSON.stringify(result) + '\n');
 }
 
 main().catch(error => {
-  process.stderr.write(JSON.stringify({ error: error.message,
-    ...(error.resumedInPlace ? { resumedInPlace: error.resumedInPlace } : {}) }) + '\n');
+  process.stderr.write(JSON.stringify({ error: error.message }) + '\n');
   process.exitCode = 1;
 });

@@ -3,7 +3,7 @@
 
 // herdr-resurrect install [--no-activate]   install, upgrade, or confirm the installation
 // herdr-resurrect uninstall                 restore every changed file and remove it
-// herdr-resurrect status|preview|restore --ticket T|reconcile|save
+// herdr-resurrect status|list|capture|preview|restore --ticket T
 const os = require('node:os');
 const path = require('node:path');
 

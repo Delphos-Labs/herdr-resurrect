@@ -13,3 +13,6 @@ Michael approved the revised plan and checks. This is non-SOC work; no Linear is
 Checkpoint 2 proves real Linux program recovery after isolated core loss.
 Native UI acceptance and operating-system lifecycle checks remain later gates.
 Michael approved continuing with service and interface packaging. Live installation remains gated.
+
+Unattended recovery replaced manual preview and approval on 2 December 2026.
+See [auto-recovery.md](auto-recovery.md). It is implemented on `feat/auto-recovery` and not installed.

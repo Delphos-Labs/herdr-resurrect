@@ -78,17 +78,17 @@ test('mod checks do not execute helpers and restore stays disabled until review'
   assert.equal(view.report.verified, false);
 });
 
-test('failed restore reports partial progress and cannot reuse the consumed approval', async () => {
+test('a failed manual restore shows its error and cannot reuse the consumed preview', async () => {
   const { default: Mod } = await import('../../mods/resurrect/main.js');
   const cx = { notify() {}, spawn(fn) { this.work = fn(this); } };
   const view = new Mod();
   view.init({}, cx);
   view.preview = { ticket: '12345678-1234-1234-1234-123456789abc', snapshotAt: 1, actions: [] };
   view.reviewed = true;
-  fixture.reply = { code: 1, stdout: '', stderr: '{"error":"Session missing","resumedInPlace":1}' };
+  fixture.reply = { code: 1, stdout: '', stderr: '{"error":"Session missing"}' };
   byId(view.render(), 'restore').attributes.on_click[0]({}, cx);
   await cx.work;
   assert.equal(view.preview, null);
   assert.equal(view.reviewed, false);
-  assert.match(view.error, /1 programs may already have resumed/);
+  assert.match(view.error, /Session missing/);
 });

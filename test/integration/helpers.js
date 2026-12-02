@@ -6,7 +6,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { CoreClient } = require('../../native/core');
 
-function isolatedCore(t) {
+function isolatedCore(t, extra = () => ({})) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-'));
   const env = Object.fromEntries(Object.entries(process.env)
     .filter(([key]) => !/^(HC_|HERDR_|TMUX)/.test(key)));
@@ -17,6 +17,7 @@ function isolatedCore(t) {
     XDG_DATA_HOME: path.join(root, 'data'),
     XDG_CONFIG_HOME: path.join(root, 'config'),
   });
+  Object.assign(env, extra(root, env));
   fs.mkdirSync(env.XDG_RUNTIME_DIR, { mode: 0o700 });
   const hc = process.env.HERDR_TEST_HC || 'hc';
   let started = false;
