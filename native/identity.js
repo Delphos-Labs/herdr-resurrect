@@ -3,10 +3,12 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { SESSION_ID: AGY_SESSION_ID, readAgyIdentity } = require('./agy');
 
 const SESSION_IDS = {
   opencode: /^ses_[A-Za-z0-9_-]+$/,
   claude: /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i,
+  agy: AGY_SESSION_ID,
 };
 
 function resolveIdentity(processInfo, record) {
@@ -56,9 +58,11 @@ function readRecord(file) {
   }
 }
 
-function readIdentity(processInfo, { opencodeStateDir, claudeConfigDir }) {
+function readIdentity(processInfo, options = {}) {
+  const { opencodeStateDir, claudeConfigDir } = options;
   try {
     if (!SESSION_IDS[processInfo.tool]) return { state: 'unsupported', reason: 'Unsupported agent.' };
+    if (processInfo.tool === 'agy') return readAgyIdentity(processInfo, options);
     const directory = processInfo.tool === 'opencode' ? opencodeStateDir : claudeConfigDir;
     if (typeof directory !== 'string' || !path.isAbsolute(directory)) {
       return { state: 'unresolved', reason: 'No absolute agent record directory configured.' };
@@ -76,6 +80,7 @@ function resumeArgv(identity) {
   if (identity.state !== 'exact' || !SESSION_IDS[identity.tool]?.test(identity.session)) {
     throw new Error('An exact, valid conversation identity is required.');
   }
+  if (identity.tool === 'agy') return ['agy', '--conversation', identity.session];
   return identity.tool === 'opencode'
     ? ['opencode', '-s', identity.session]
     : ['claude', '--resume', identity.session];

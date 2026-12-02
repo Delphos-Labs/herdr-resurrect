@@ -8,7 +8,7 @@ Debian under Windows Subsystem for Linux and the Coder host.
 
 - A client for the installed core's line-based `hc connect` protocol.
 - Validation and terminal remapping for saved, weighted terminal-only layouts.
-- Per-process Claude and OpenCode identity validation.
+- Per-process Claude, OpenCode and Antigravity CLI (`agy`) identity validation.
 - An OpenCode terminal plugin that tracks root conversations without tmux.
 - Atomic, private snapshots with bounded retention and recoverable writer locks.
 - A recorder that runs independently of its launching client.
@@ -26,9 +26,17 @@ The new OpenCode tracker records process-start evidence. Old tracker files
 without this evidence are refused, rather than trusted after process-ID reuse.
 The recorder reads Claude's native per-process session records.
 
+Antigravity CLI 1.5.20 is supported on Linux with its default
+`~/.gemini/antigravity-cli` storage. Capture reads the conversation presence lock
+held by the live `agy` process, checking its process start time and lock inode.
+It does not use the latest conversation in a workspace or a stale launch argument.
+Restore checks the saved SQLite conversation identity and runs
+`agy --conversation <id>`. Missing, ambiguous or invalid identities stay unresolved.
+An older unsupported snapshot cannot recover an Antigravity identity it never saved.
+
 ## Verification
 
-Use Node 20 or newer and the project's installed dependencies:
+Use Node 22.15 or newer and the project's installed dependencies:
 
 ```sh
 npm ci

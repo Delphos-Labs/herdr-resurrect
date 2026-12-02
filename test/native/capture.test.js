@@ -16,6 +16,16 @@ test('parent agents do not inherit their subagents as competing identities', () 
   assert.deepEqual(paneAgents(1, inventory), [agent]);
 });
 
+test('Antigravity is an agent root, not an unsupported parent of its tool processes', () => {
+  const agent = { pid: 1, tool: 'agy' };
+  const tool = { pid: 2, tool: 'claude' };
+  const inventory = {
+    byPid: new Map([[1, agent], [2, tool]]),
+    children: new Map([[1, [tool]]]),
+  };
+  assert.deepEqual(paneAgents(1, inventory), [agent]);
+});
+
 test('cycles cannot hang process discovery, and parallel roots stay ambiguous', () => {
   const root = { pid: 1, tool: 'bash' };
   const a = { pid: 2, tool: 'opencode' };
