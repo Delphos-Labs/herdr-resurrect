@@ -6,11 +6,13 @@ const os = require('node:os');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { resumeArgv } = require('./identity');
+const { verifyAgySession } = require('./agy');
 
 const execute = promisify(execFile);
 
-async function verifySession(program, { env = process.env, run = execute } = {}) {
+async function verifySession(program, { env = process.env, run = execute, agyConfigDir } = {}) {
   resumeArgv(program);
+  if (program.tool === 'agy') return verifyAgySession(program.session, agyConfigDir);
   if (program.tool === 'opencode') {
     let response;
     try {

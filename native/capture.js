@@ -7,17 +7,11 @@ const path = require('node:path');
 const { validateLayout } = require('./layout');
 const { readIdentity } = require('./identity');
 const { captureTool, listReviews } = require('./tools');
+const { processStart } = require('./process');
 
 const execute = promisify(execFile);
-const AGENTS = new Set(['opencode', 'claude']);
+const AGENTS = new Set(['opencode', 'claude', 'agy']);
 const SUPPORTED = new Set([...AGENTS, 'tuicr', 'btop', 'gh-dash', 'gh']);
-
-function processStart(pid) {
-  const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-  const fields = stat.slice(stat.lastIndexOf(') ') + 2).trim().split(/\s+/);
-  if (!fields[19]) throw new Error('Missing process start time.');
-  return fields[19];
-}
 
 async function processInventory() {
   if (process.platform !== 'linux') {
