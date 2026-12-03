@@ -195,3 +195,39 @@ test('the recorder configuration names the core terminal shell, which restore st
   const { plan } = installedHome(t);
   assert.deepEqual(readConfig(plan.configFile).shell, ['fish']);
 });
+
+// OpenCode rewrites its preferences file: key order, entries and the last
+// newline all change. That stopped every upgrade on one machine.
+const rewritten = plan => JSON.stringify({
+  plugins: ['other', path.join(plan.prefix, 'integrations/opencode')], session: { sidebar: 'hide' },
+}, null, 2);
+
+test('uninstall takes only the tracker out of CLI preferences that another program rewrote', t => {
+  const { plan, configHome, core } = installedHome(t);
+  const cli = path.join(configHome, 'opencode/cli.json');
+  fs.writeFileSync(cli, rewritten(plan));
+  uninstall(plan.prefix, { run: () => {} });
+  assert.equal(fs.readFileSync(cli, 'utf8'), JSON.stringify({ plugins: ['other'], session: { sidebar: 'hide' } }, null, 2));
+  assert.equal(fs.readFileSync(path.join(configHome, 'herdr-core/config.toml'), 'utf8'), core);
+  assert.equal(fs.existsSync(plan.prefix), false);
+});
+
+test('an upgrade succeeds after another program rewrote the CLI preferences', t => {
+  const { plan, configHome } = installedHome(t);
+  const cli = path.join(configHome, 'opencode/cli.json');
+  fs.writeFileSync(cli, rewritten(plan));
+  fs.appendFileSync(path.join(plan.prefix, 'package.json'), '\n');
+  const result = install({ ...plan.options, run: () => {} });
+  assert.equal(result.changed, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(cli, 'utf8')),
+    { plugins: ['other', path.join(plan.prefix, 'integrations/opencode')], session: { sidebar: 'hide' } });
+});
+
+test('uninstall changes nothing when the changed CLI preferences cannot be read', t => {
+  const { plan, configHome } = installedHome(t);
+  const cli = path.join(configHome, 'opencode/cli.json');
+  fs.writeFileSync(cli, '{ // comment\n}');
+  assert.throws(() => uninstall(plan.prefix, { run: () => {} }), /not readable/);
+  assert.equal(fs.readFileSync(cli, 'utf8'), '{ // comment\n}');
+  assert.ok(fs.existsSync(plan.prefix));
+});

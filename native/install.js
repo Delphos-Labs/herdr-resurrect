@@ -313,8 +313,26 @@ function isInside(file, directory) {
   return Boolean(file) && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
+// The changed CLI preferences without the tracker entry, in their own format.
+function withoutPlugin(file, content, plugin) {
+  if (content === null) return null;
+  let preferences;
+  try { preferences = JSON.parse(content); } catch { preferences = null; }
+  if (!preferences || typeof preferences !== 'object' || Array.isArray(preferences)
+    || preferences.plugins !== undefined && !Array.isArray(preferences.plugins)) {
+    throw new Error(`${file} changed after installation and is not readable; restore it by hand. Nothing was changed.`);
+  }
+  if (!preferences.plugins?.includes(plugin)) return content;
+  preferences.plugins = preferences.plugins.filter(item => item !== plugin);
+  if (!preferences.plugins.length) delete preferences.plugins;
+  const indent = content.match(/\n([ \t]+)\S/)?.[1] || '  ';
+  const newline = content.includes('\r\n') ? '\r\n' : '\n';
+  return JSON.stringify(preferences, null, indent).replaceAll('\n', newline) + (/\n$/.test(content) ? newline : '');
+}
+
 // Reverses applyInstall. Every file must still hold exactly what was installed,
-// so a later manual edit is never overwritten; nothing changes if one differs.
+// except the OpenCode CLI preferences, which other programs rewrite. Every file must still hold exactly what was installed,
+// A later manual edit is never overwritten; nothing changes if one differs.
 function uninstall(prefix, { deactivate = true, run = execFileSync } = {}) {
   const record = path.join(prefix, '.installation');
   let manifest;
@@ -327,6 +345,11 @@ function uninstall(prefix, { deactivate = true, run = execFileSync } = {}) {
   const steps = manifest.files.map((file, index) => {
     const current = readExisting(file.path);
     if (current.digest !== file.installed) {
+      // OpenCode and the user rewrite the CLI preferences. Take out only the
+      // tracker entry and keep every other change.
+      if (file.path.endsWith(`${path.sep}opencode${path.sep}cli.json`)) {
+        return { path: file.path, before: withoutPlugin(file.path, current.content, path.join(prefix, 'integrations/opencode')) };
+      }
       throw new Error(`${file.path} changed after installation; restore it by hand. Nothing was changed.`);
     }
     const before = file.before === null ? null : fs.readFileSync(path.join(record, `before-${index}`), 'utf8');
