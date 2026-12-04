@@ -31,8 +31,10 @@ test('the launcher reports a missing shell instead of exiting silently', () => {
   assert.match(result.stderr, /no shell follows --/);
 });
 
-test('a gateway failure still opens the wrapped shell', () => {
-  const missing = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hr-shell-')), 'absent.json');
+test('a gateway failure still opens the wrapped shell', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-shell-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const missing = path.join(directory, 'absent.json');
   const result = spawnSync(process.execPath, [gateway, '--config', missing,
     '--', '/bin/sh', '-c', 'echo shell-ran'], { encoding: 'utf8', env: { ...process.env, HC_SESSION: 'default' } });
   assert.equal(result.status, 0);
