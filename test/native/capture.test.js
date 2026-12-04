@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { captureLocal, paneAgents } = require('../../native/capture');
 const { layout } = require('./fixtures');
+const effects = require('../support/side-effects');
 
 test('parent agents do not inherit their subagents as competing identities', () => {
   const root = { pid: 1, tool: 'bash' };
@@ -80,7 +81,7 @@ test('capture records whether the Claude process set its profile variable', asyn
   const { claudeProfile } = require('../../native/capture');
   const start = env => {
     const child = spawn('sleep', ['30'], { env, stdio: 'ignore' });
-    t.after(() => child.kill());
+    effects.process(t, child.pid);
     return child.pid;
   };
   const { CLAUDE_CONFIG_DIR: _unset, ...plain } = process.env;

@@ -3,15 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { processStart } = require('../../native/capture');
 const { readIdentity } = require('../../native/identity');
+const { tempDir } = require('../support/side-effects');
 
 test('OpenCode tracker follows root changes without tmux and omits prompts and credentials', async t => {
   const { SessionTracker } = await import('../../integrations/opencode/tui.mjs');
-  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-agent-'));
-  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  const stateDir = tempDir(t, 'hr-agent-');
   let session = 'ses_child';
   let root = 'ses_parent';
   let cwd = '/first-directory';
@@ -45,8 +44,7 @@ test('OpenCode tracker follows root changes without tmux and omits prompts and c
 
 test('tracker refuses symlink directories and records one visible error per reason', async t => {
   const { SessionTracker } = await import('../../integrations/opencode/tui.mjs');
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-agent-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDir(t, 'hr-agent-');
   const link = path.join(directory, 'link');
   fs.symlinkSync(directory, link);
   const reports = [];

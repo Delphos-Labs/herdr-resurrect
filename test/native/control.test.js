@@ -3,14 +3,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { HostControl } = require('../../native/control');
 const { atomicJson } = require('../../native/store');
+const { tempDir } = require('../support/side-effects');
 
 test('status reads saved state without connecting to or starting a core', t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-control-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDir(t, 'hr-control-');
   const host = new HostControl({
     stateDir: directory, hc: '/unused', intervalMs: 60000,
     opencodeStateDir: '/unused/agents', claudeConfigDir: '/unused/claude', session: 'default',
@@ -24,8 +23,7 @@ test('status reads saved state without connecting to or starting a core', t => {
 });
 
 test('restore requires an unexpired one-use host-bound preview', async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-control-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDir(t, 'hr-control-');
   const host = new HostControl({
     stateDir: directory, hc: '/unused', intervalMs: 60000,
     opencodeStateDir: '/unused/agents', claudeConfigDir: '/unused/claude', session: 'default',

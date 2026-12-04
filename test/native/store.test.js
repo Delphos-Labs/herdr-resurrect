@@ -3,14 +3,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { SnapshotStore } = require('../../native/store');
 const { snapshot, layout } = require('./fixtures');
+const { tempDir } = require('../support/side-effects');
 
 function directory(t) {
-  const value = fs.mkdtempSync(path.join(os.tmpdir(), 'resurrect-store-'));
-  t.after(() => fs.rmSync(value, { recursive: true, force: true }));
+  const value = tempDir(t, 'resurrect-store-');
   return value;
 }
 

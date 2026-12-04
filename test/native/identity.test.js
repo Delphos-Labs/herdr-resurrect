@@ -3,9 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { resolveIdentity, resumeArgv } = require('../../native/identity');
+const { tempDir } = require('../support/side-effects');
 
 test('same-directory agents retain distinct per-process conversations', () => {
   const a = resolveIdentity({ tool: 'opencode', pid: 101, start: '10', cwd: '/same' },
@@ -81,9 +81,9 @@ test('snapshots without the profile flag treat only the default directory as uns
     { argv: opencode, env: { A: '1' } });
 });
 
-test('restored programs start through the login shell, so its configuration loads secrets', () => {
+test('restored programs start through the login shell, so its configuration loads secrets', t => {
   const { throughLoginShell } = require('../../native/identity');
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-bin-'));
+  const bin = tempDir(t, 'hr-bin-');
   fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\n', { mode: 0o700 });
   fs.writeFileSync(path.join(bin, 'env'), '#!/bin/sh\n', { mode: 0o700 });
   const env = { PATH: bin };
@@ -94,14 +94,12 @@ test('restored programs start through the login shell, so its configuration load
   assert.deepEqual(throughLoginShell(argv, '/usr/bin/zsh', env), ['/usr/bin/zsh', '-l', '-c', 'exec "$@"', 'zsh', ...resolved]);
   assert.deepEqual(throughLoginShell(argv, '/usr/bin/nu', env), argv, 'an unknown shell syntax is not guessed');
   assert.deepEqual(throughLoginShell(argv, '', env), argv);
-  fs.rmSync(bin, { recursive: true, force: true });
 });
 
 test('the login shell wrapper passes arguments through unchanged and replaces itself', t => {
   const { throughLoginShell } = require('../../native/identity');
   const { spawnSync } = require('node:child_process');
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-login-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const home = tempDir(t, 'hr-login-');
   const argv = ['/bin/sh', '-c', 'printf "<%s>" "$0" "$@"; echo',
     'zero', '--resume', 'a b', '-i', '$HOME'];
   for (const shell of ['/bin/sh', '/bin/bash', '/usr/bin/fish'].filter(file => fs.existsSync(file))) {

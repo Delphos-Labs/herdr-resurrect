@@ -7,10 +7,10 @@ const os = require('node:os');
 const path = require('node:path');
 const { snapshot, layout } = require('./fixtures');
 const { planRestore, restore, mergeLayout } = require('../../native/restore');
+const { tempDir } = require('../support/side-effects');
 
 function setup(t) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-restore-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDir(t, 'hr-restore-');
   const saved = snapshot();
   saved.programs.forEach(program => { program.cwd = directory; });
   const terminals = [];
@@ -148,8 +148,7 @@ test('a default-profile Claude session is launched without a Claude profile vari
 
 test('a missing saved directory falls back to the directory the session record names', async t => {
   const env = setup(t);
-  const start = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-start-'));
-  t.after(() => fs.rmSync(start, { recursive: true, force: true }));
+  const start = tempDir(t, 'hr-start-');
   env.saved.programs.forEach(program => { program.cwd = path.join(env.directory, 'deleted'); });
   const plan = await planRestore(env.core, env.saved, { ...options(env),
     verifySession: async program => ({ id: program.session,

@@ -3,17 +3,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { readIdentity, resumeArgv } = require('../../native/identity');
 const { verifySession } = require('../../native/sessions');
+const { tempDir } = require('../support/side-effects');
 
 const first = '12345678-1234-1234-1234-123456789abc';
 const second = '87654321-4321-4321-4321-cba987654321';
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-agy-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const root = tempDir(t, 'hr-agy-');
   const agyConfigDir = path.join(root, 'agy');
   const procRoot = path.join(root, 'proc');
   fs.mkdirSync(path.join(agyConfigDir, 'presence'), { recursive: true });

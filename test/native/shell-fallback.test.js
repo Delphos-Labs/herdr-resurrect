@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { tempDir } = require('../support/side-effects');
 
 const launcher = path.resolve(__dirname, '../../bin/native-shell.sh');
 const gateway = path.resolve(__dirname, '../../bin/native-shell.js');
@@ -32,8 +33,7 @@ test('the launcher reports a missing shell instead of exiting silently', () => {
 });
 
 test('a gateway failure still opens the wrapped shell', t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-shell-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDir(t, 'hr-shell-');
   const missing = path.join(directory, 'absent.json');
   const result = spawnSync(process.execPath, [gateway, '--config', missing,
     '--', '/bin/sh', '-c', 'echo shell-ran'], { encoding: 'utf8', env: { ...process.env, HC_SESSION: 'default' } });

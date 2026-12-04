@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { verifySession } = require('../../native/sessions');
+const { tempDir } = require('../support/side-effects');
 
 test('OpenCode requires the saved ID and creation identity from the real API shape', async () => {
   const calls = [];
@@ -33,8 +34,7 @@ test('an unavailable or mismatched OpenCode session is not treated as a fresh ch
 });
 
 test('Claude requires an existing nonempty transcript in the selected profile', async t => {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-session-'));
-  t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+  const profile = tempDir(t, 'hr-session-');
   const program = {
     state: 'exact', tool: 'claude', session: '12345678-1234-1234-1234-123456789abc', cwd: '/my/work',
   };
@@ -50,8 +50,7 @@ test('Claude requires an existing nonempty transcript in the selected profile', 
 });
 
 function claudeProfile(t) {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-session-'));
-  t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+  const profile = tempDir(t, 'hr-session-');
   const write = (folder, body = '{"type":"user","cwd":"/start/dir","message":{"content":"x"}}\n') => {
     fs.mkdirSync(path.join(profile, 'projects', folder), { recursive: true });
     const file = path.join(profile, 'projects', folder, '12345678-1234-1234-1234-123456789abc.jsonl');
