@@ -14,6 +14,7 @@ const { SnapshotStore } = require('../../native/store');
 const { restore } = require('../../native/restore');
 const { isolatedCore, duringFileEvent } = require('../integration/helpers');
 const { observeOutput } = require('../integration/observe');
+const effects = require('../support/side-effects');
 
 const execute = promisify(execFile);
 
@@ -167,6 +168,7 @@ test('real Claude and two same-directory OpenCode conversations survive isolated
           '--claude-config-dir', claudeRoot,
         ], { env: { ...core.env, TEST_STOPPED: stopped }, encoding: 'utf8', timeout: 10000 });
         recorder = JSON.parse(launch).pid;
+        effects.process(t, recorder);
       }, () => store.load()?.programs.length === 3
         && store.load().programs.every(program => program.state === 'exact'), 60000);
       const beforeDisconnect = store.load().at;

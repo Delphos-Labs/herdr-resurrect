@@ -8,6 +8,7 @@ const { execFileSync } = require('node:child_process');
 const { isolatedCore, duringFileEvent } = require('./helpers');
 const { layout } = require('../native/fixtures');
 const { SnapshotStore } = require('../../native/store');
+const effects = require('../support/side-effects');
 
 test('host recorder keeps saving after its launching client exits',
   { timeout: 30000 }, async t => {
@@ -42,6 +43,7 @@ test('host recorder keeps saving after its launching client exits',
         '--interval-ms', '25', '--hc', core.hc,
       ], { env: { ...core.env, TEST_STOPPED: stopped }, encoding: 'utf8', timeout: 10000 });
       pid = JSON.parse(launch).pid;
+      effects.process(t, pid);
     });
     const store = new SnapshotStore(directory);
     assert.equal(store.load().programs[0].session, 'ses_disconnected');

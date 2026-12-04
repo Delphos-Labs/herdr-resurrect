@@ -8,10 +8,10 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { planInstall, applyInstall, uninstall, shellPatch, serviceUnit, install } = require('../../native/install');
 const { readConfig } = require('../../native/config');
+const { tempDir } = require('../support/side-effects');
 
 function home(t) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-install-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDir(t, 'hr-install-');
   return directory;
 }
 

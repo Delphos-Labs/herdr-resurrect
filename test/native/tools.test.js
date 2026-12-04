@@ -3,9 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { captureTool, toolArgv } = require('../../native/tools');
+const { tempDir } = require('../support/side-effects');
 
 test('only explicit dashboard and monitor commands are admitted', async () => {
   assert.deepEqual(toolArgv(await captureTool(['/bin/btop'], '/work')), ['btop']);
@@ -17,8 +17,7 @@ test('only explicit dashboard and monitor commands are admitted', async () => {
 });
 
 test('tuicr records the exact persisted review without copying annotation text', async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-review-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDir(t, 'hr-review-');
   const file = path.join(directory, 'review.md');
   const session = path.join(directory, 'session.json');
   fs.writeFileSync(file, '# Recovery test\n');
@@ -36,8 +35,7 @@ test('tuicr records the exact persisted review without copying annotation text',
 });
 
 test('ambiguous tuicr sessions are refused instead of selecting the newest', async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-review-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDir(t, 'hr-review-');
   const file = path.join(directory, 'review.md');
   fs.writeFileSync(file, '# Review\n');
   const rows = [1, 2].map(id => {
@@ -52,8 +50,7 @@ test('ambiguous tuicr sessions are refused instead of selecting the newest', asy
 });
 
 test('a matching path in a diff review is not mistaken for a full-file review', async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hr-review-'));
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const directory = tempDir(t, 'hr-review-');
   const file = path.join(directory, 'review.md');
   const session = path.join(directory, 'session.json');
   fs.writeFileSync(file, '# Source\n');

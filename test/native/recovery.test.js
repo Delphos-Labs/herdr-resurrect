@@ -3,16 +3,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { tempDir } = require('../support/side-effects');
 const {
   beginAttempt, failAttempt, readRecovery, recoveryPaths, ATTEMPT_LIMIT, ATTEMPT_WINDOW_MS,
 } = require('../../native/recovery');
 
 function directory(t) {
-  const value = fs.mkdtempSync(path.join(os.tmpdir(), 'resurrect-recovery-'));
-  t.after(() => fs.rmSync(value, { recursive: true, force: true }));
+  const value = tempDir(t, 'resurrect-recovery-');
   return value;
 }
 
