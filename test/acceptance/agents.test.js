@@ -104,7 +104,8 @@ test('real Claude and two same-directory OpenCode conversations survive isolated
     core.beforeStop(async () => {
       if (recorder) {
         await duringFileEvent(stopped, async () => {
-          try { process.kill(recorder, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+          // The tracked process already got one SIGTERM. A second one can land after
+          // the recorder removes its handler, and kill it before it writes this file.
         });
       }
       current?.close();
