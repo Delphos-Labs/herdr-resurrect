@@ -31,7 +31,8 @@ test('host recorder keeps saving after its launching client exits',
     core.beforeStop(async () => {
       if (!pid) return;
       await duringFileEvent(stopped, async () => {
-        try { process.kill(pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+        // The tracked process already got one SIGTERM. A second one can land after
+        // the recorder removes its handler, and kill it before it writes this file.
       });
     });
     await duringFileEvent(path.join(directory, 'last.json'), async () => {
