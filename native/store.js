@@ -181,7 +181,8 @@ class SnapshotStore {
         }),
       };
       // A file over the read limit would replace every readable snapshot in turn.
-      if (Buffer.byteLength(JSON.stringify(value)) >= READ_LIMIT) throw new Error('Snapshot is too large to save.');
+      // A restore ticket wraps the snapshot, so it needs room under the same limit.
+      if (Buffer.byteLength(JSON.stringify(value)) > READ_LIMIT - 64 * 1024) throw new Error('Snapshot is too large to save.');
       const name = `snapshot-${value.at}-${randomUUID()}.json`;
       atomicJson(this.directory, name, value);
       atomicJson(this.directory, 'last.json', value, this.beforeRename);

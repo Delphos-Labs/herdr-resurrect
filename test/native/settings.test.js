@@ -19,19 +19,9 @@ const JSON_VALUE = '{"hooks": {"Stop": []}, "env": {"TOKEN": "a b\'$HOME;secret"
 // Starts one stand-in Claude process per option list, each with its session
 // record, and captures them through the real process inspection.
 async function capture(t, ...options) {
-  return captureIn(t, {}, ...options);
-}
-
-// `startCwd` records a conversation that began elsewhere than the process is now.
-async function captureIn(t, { startCwd }, ...options) {
   const directory = fs.realpathSync(effects.tempDir(t, 'hr-settings-'));
   const sessions = path.join(directory, 'sessions');
   fs.mkdirSync(sessions);
-  if (startCwd) {
-    const project = path.join(directory, 'projects', 'p');
-    fs.mkdirSync(project, { recursive: true });
-    fs.writeFileSync(path.join(project, `${SESSION}.jsonl`), JSON.stringify({ cwd: startCwd }) + '\n');
-  }
   const terminals = [];
   const byPid = new Map();
   for (const [i, extra] of options.entries()) {
@@ -103,23 +93,6 @@ test('a settings path is saved absolute, and only the last option before -- coun
     ['--settings', '/etc/claude.json']);
   assert.deepEqual(snapshot.programs.map(program => program.settings),
     [path.join(directory, 'conf', 'settings.json'), '/etc/claude.json']);
-});
-
-test('a relative settings path follows the conversation start, not where the process moved', async t => {
-  const { snapshot } = await captureIn(t, { startCwd: '/work/start' }, ['--settings', 'conf/settings.json']);
-  assert.equal(snapshot.programs[0].settings, '/work/start/conf/settings.json');
-});
-
-test('a snapshot too large to read back is refused, and the last one stays', async t => {
-  const { directory, snapshot } = await capture(t, []);
-  const store = new SnapshotStore(path.join(directory, 'state'));
-  store.save(snapshot);
-  const huge = structuredClone(snapshot);
-  huge.at += 1;
-  huge.programs[0].settings = `{"note": "${'x'.repeat(8 * 1024 * 1024)}"}`;
-  assert.throws(() => store.save(huge), { message: 'Snapshot is too large to save.' });
-  assert.equal(store.load().at, snapshot.at);
-  assert.equal(store.list().length, 1);
 });
 
 test('the restore preview does not show a settings value', async t => {

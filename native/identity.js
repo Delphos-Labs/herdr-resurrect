@@ -87,14 +87,17 @@ function resumeArgv(identity) {
 }
 
 // The --settings value of a live Claude command line. It is the only start
-// option that recovery repeats.
-function claudeSettings(argv) {
+// option that recovery repeats. Claude takes JSON or a file path; a relative
+// path is made absolute from the process's directory, because a restore can
+// start in another one.
+function claudeSettings(argv, cwd) {
   let value;
   for (let i = 1; i < argv.length && argv[i] !== '--'; i++) {
     if (argv[i] === '--settings') value = argv[++i];
     else if (argv[i].startsWith('--settings=')) value = argv[i].slice('--settings='.length);
   }
-  return value?.trim() ? value : undefined;
+  if (!value?.trim()) return undefined;
+  return value.trim().startsWith('{') ? value : path.resolve(cwd, value);
 }
 
 // A settings value can hold a secret, so a command that is shown omits it.
