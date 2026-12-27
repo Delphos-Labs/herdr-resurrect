@@ -9,6 +9,7 @@ const { readIdentity, claudeSettings } = require('./identity');
 const { captureTool, listReviews } = require('./tools');
 const { processStart } = require('./process');
 const { readRecovery } = require('./recovery');
+const { verifySession } = require('./sessions');
 
 const execute = promisify(execFile);
 const AGENTS = new Set(['opencode', 'claude', 'agy']);
@@ -54,6 +55,16 @@ function paneAgents(pid, inventory) {
 
 function commandLine(pid) {
   return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').slice(0, -1);
+}
+
+// Claude takes settings as JSON or a file path. A relative path is made
+// absolute from the directory the conversation started in, because the process
+// can move afterwards and a restore can start elsewhere.
+async function savedSettings(value, program, cwd) {
+  if (!value || value.trim().startsWith('{') || path.isAbsolute(value)) return value;
+  // A conversation with no transcript yet has not moved.
+  const session = await verifySession(program).catch(() => null);
+  return path.resolve(session?.startCwd || cwd, value);
 }
 
 function claudeProfile(pid, fallback) {
@@ -110,7 +121,8 @@ async function captureLocal(core, options) {
         ? readIdentity({ ...candidate, start }, { ...options, ...(profile ? { claudeConfigDir: profile.directory } : {}) })
         : await captureTool(commandLine(candidate.pid).filter(Boolean), cwd, toolOptions);
       const settings = candidate.tool === 'claude' && identity.state === 'exact'
-        ? claudeSettings(commandLine(candidate.pid), cwd) : undefined;
+        ? await savedSettings(claudeSettings(commandLine(candidate.pid)),
+          { ...identity, profile: profile.directory }, cwd) : undefined;
       if (processStart(candidate.pid) !== start) throw new Error('Process changed during capture.');
       return { terminal: address, cwd, ...identity, ...(settings ? { settings } : {}), ...(root ? { root } : {}),
         ...(profile ? { profile: profile.directory, profileExplicit: profile.explicit } : {}),

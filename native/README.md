@@ -18,8 +18,10 @@ Debian under Windows Subsystem for Linux and the Coder host.
 
 A recovered Claude keeps its `--settings` value, JSON or file path, so hooks and
 other settings passed at start still apply. A relative path is saved as an
-absolute one. The value is written only to the owner-only state directory, and
-the restore preview hides it. If a settings file is gone at restore time,
+absolute one, from the directory the conversation started in. The saved copy is
+in the owner-only state directory, and the restore preview and launch errors
+omit it. The value is also on the recovered program's command line, as it was on
+the original one, and Herdr Core receives that command. If a settings file is gone at restore time,
 recovery does not remove the option. Other start options, such as `--model`,
 permission flags, `--mcp-config` and system prompts, are not repeated: some can
 undo a later choice in the conversation, widen access, or hold more secrets.

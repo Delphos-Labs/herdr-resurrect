@@ -159,7 +159,7 @@ async function restore(core, snapshot, { stateDir, host, env = {}, verifySession
         });
       } catch (error) {
         // The core's message can repeat the command, and these errors are logged.
-        if (!program?.settings) throw error;
+        if (!launch.argv.includes('--settings')) throw error;
         throw new Error(`Herdr Core could not start the program for pane ${action.pane}.`);
       }
       created.push(terminal.address);
