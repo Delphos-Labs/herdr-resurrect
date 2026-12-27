@@ -8,6 +8,7 @@ const { hostOptions, coreEnv, terminalShell } = require('./config');
 const { SnapshotStore, privateDirectory, readJson, atomicJson } = require('./store');
 const { captureLocal, processStart } = require('./capture');
 const { planRestore, restore } = require('./restore');
+const { hideSettings } = require('./identity');
 
 // One recorder cycle: capture, then save. When Herdr Core lost its own state,
 // the saved layout and programs are started again first, with no approval.
@@ -106,7 +107,7 @@ class HostControl {
       return { ticket, snapshotAt: selected.at, actions: plan.actions.map(action => ({
         action: action.action, pane: action.pane, cwd: action.cwd, ...(action.savedCwd ? { savedCwd: action.savedCwd } : {}),
         ...(action.unrestorable ? { unrestorable: action.unrestorable } : {}),
-        terminal: action.terminal || null, command: action.argv || [],
+        terminal: action.terminal || null, command: hideSettings(action.argv || []),
       })) };
     });
   }

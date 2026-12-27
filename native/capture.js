@@ -5,7 +5,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const path = require('node:path');
 const { validateLayout } = require('./layout');
-const { readIdentity } = require('./identity');
+const { readIdentity, claudeSettings } = require('./identity');
 const { captureTool, listReviews } = require('./tools');
 const { processStart } = require('./process');
 const { readRecovery } = require('./recovery');
@@ -50,6 +50,10 @@ function panePrograms(pid, inventory) {
 
 function paneAgents(pid, inventory) {
   return panePrograms(pid, inventory).filter(row => AGENTS.has(row.tool));
+}
+
+function commandLine(pid) {
+  return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').slice(0, -1);
 }
 
 function claudeProfile(pid, fallback) {
@@ -104,10 +108,11 @@ async function captureLocal(core, options) {
       const profile = candidate.tool === 'claude' ? claudeProfile(candidate.pid, options.claudeConfigDir) : undefined;
       const identity = AGENTS.has(candidate.tool)
         ? readIdentity({ ...candidate, start }, { ...options, ...(profile ? { claudeConfigDir: profile.directory } : {}) })
-        : await captureTool(fs.readFileSync(`/proc/${candidate.pid}/cmdline`, 'utf8')
-          .split('\0').filter(Boolean), cwd, toolOptions);
+        : await captureTool(commandLine(candidate.pid).filter(Boolean), cwd, toolOptions);
+      const settings = candidate.tool === 'claude' && identity.state === 'exact'
+        ? claudeSettings(commandLine(candidate.pid), cwd) : undefined;
       if (processStart(candidate.pid) !== start) throw new Error('Process changed during capture.');
-      return { terminal: address, cwd, ...identity, ...(root ? { root } : {}),
+      return { terminal: address, cwd, ...identity, ...(settings ? { settings } : {}), ...(root ? { root } : {}),
         ...(profile ? { profile: profile.directory, profileExplicit: profile.explicit } : {}),
         ...(['exact', 'tool'].includes(identity.state) ? { verified_at: at } : {}) };
     } catch (error) {

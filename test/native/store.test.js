@@ -233,3 +233,13 @@ test('partial agent loss retains its known conversation without marking its iden
   assert.equal(retained.observed.state, 'shell');
   assert.equal(next.programs[0].state, 'shell');
 });
+
+test('a snapshot too large to read back is refused, and the last one stays', t => {
+  const store = new SnapshotStore(tempDir(t, 'hr-store-'));
+  store.save(snapshot());
+  const huge = snapshot({ at: 101 });
+  huge.programs[1].settings = 'x'.repeat(8 * 1024 * 1024);
+  assert.throws(() => store.save(huge), { message: 'Snapshot is too large to save.' });
+  assert.equal(store.load().at, 100);
+  assert.equal(store.list().length, 1);
+});

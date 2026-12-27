@@ -47,6 +47,7 @@ function world(t) {
   for (const dir of [...Object.values(dirs), path.join(dirs.claude, 'sessions'), path.join(dirs.claude, 'projects', 'p'),
     path.join(dirs.agy, 'presence'), path.join(dirs.agy, 'conversations'), at('ready')]) fs.mkdirSync(dir, { recursive: true });
   const launches = at('launches');
+  const options = at('options');
   const prelude = `#!${process.execPath}\nconst fs = require("node:fs"); const path = require("node:path");\n`
     + 'const stat = fs.readFileSync(`/proc/${process.pid}/stat`, "utf8");\n'
     + 'const start = stat.slice(stat.lastIndexOf(") ") + 2).trim().split(/\\s+/)[19];\n'
@@ -55,7 +56,10 @@ function world(t) {
     + 'const [flag, id] = process.argv.slice(2); if (flag !== "--resume" || !id) process.exit(2);\n'
     + 'launched(`claude ${id}`);\n'
     + `if (fs.existsSync(path.join(${JSON.stringify(dirs.broken)}, id))) { console.log("cannot start"); process.exit(3); }\n`
-    + 'process.title = "claude";\n'
+    // Unlike process.title, this keeps the command line, as Claude does.
+    + 'fs.writeFileSync("/proc/self/comm", "claude");\n'
+    + 'const extra = process.argv.slice(4);\n'
+    + `if (extra.length) fs.appendFileSync(${JSON.stringify(options)}, JSON.stringify([id, ...extra]) + "\\n");\n`
     + `fs.writeFileSync(path.join(${JSON.stringify(dirs.claude)}, "sessions", process.pid + ".json"),\n`
     + '  JSON.stringify({ pid: process.pid, procStart: start, sessionId: id }), { mode: 0o600 });\n'
     + 'console.log(`RUNNING ${id}`); process.stdin.resume();\n', { mode: 0o700 });
@@ -128,6 +132,7 @@ function world(t) {
       core.command(['server', 'start']);
     },
     launches: () => (fs.existsSync(launches) ? fs.readFileSync(launches, 'utf8').trim().split('\n') : []),
+    options: () => fs.readFileSync(options, 'utf8').trim().split('\n').map(line => JSON.parse(line)),
     screen: terminal => execFileSync(core.hc, ['read', terminal], { env: core.env, encoding: 'utf8', timeout: 10000 }),
     status: () => new HostControl(config, { connect: () => { throw new Error('Status must not connect.'); } }).status(),
   };
@@ -139,7 +144,8 @@ const count = (lines, line) => lines.filter(item => item === line).length;
 
 test('a core stop restores every supported program unattended and isolates each failure', { timeout: 90000 }, async t => {
   const w = world(t);
-  const a = await w.run([w.program('claude'), '--resume', CLAUDE(1)]);
+  const settings = '{"hooks": {"Stop": []}, "note": "a b\'$HOME;x"}';
+  const a = await w.run([w.program('claude'), '--resume', CLAUDE(1), '--settings', settings]);
   const b = await w.run([w.program('claude'), '--resume', CLAUDE(2)]);
   const missing = await w.run([w.program('claude'), '--resume', CLAUDE(3)]);
   const failing = await w.run([w.program('claude'), '--resume', CLAUDE(4)]);
@@ -194,6 +200,9 @@ test('a core stop restores every supported program unattended and isolates each 
     assert.equal(count(lines, line), 2, `${line}: one original start and one recovery`);
   }
   assert.equal(count(lines, `claude ${CLAUDE(3)}`), 1);
+  // Only the program started with settings has them, before and after recovery.
+  const started = [CLAUDE(1), '--settings', settings];
+  assert.deepEqual(w.options(), [started, started]);
   const live = (await w.terminals()).filter(terminal => terminal.state === 'live');
   assert.deepEqual(live.map(terminal => terminal.address).sort(), [...all].sort(), 'no terminal was added or lost');
 

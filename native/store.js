@@ -17,12 +17,14 @@ function privateDirectory(directory) {
   }
 }
 
+const READ_LIMIT = 8 * 1024 * 1024;
+
 function readJson(file) {
   let fd;
   try {
     fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw new Error('Invalid snapshot file.');
+    if (!stat.isFile() || stat.size > READ_LIMIT) throw new Error('Invalid snapshot file.');
     if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) {
       throw new Error('State file belongs to another user.');
     }
@@ -178,6 +180,9 @@ class SnapshotStore {
           };
         }),
       };
+      // A file over the read limit would replace every readable snapshot in turn.
+      // A restore ticket wraps the snapshot, so it needs room under the same limit.
+      if (Buffer.byteLength(JSON.stringify(value)) > READ_LIMIT - 64 * 1024) throw new Error('Snapshot is too large to save.');
       const name = `snapshot-${value.at}-${randomUUID()}.json`;
       atomicJson(this.directory, name, value);
       atomicJson(this.directory, 'last.json', value, this.beforeRename);
