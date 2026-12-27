@@ -150,11 +150,18 @@ async function restore(core, snapshot, { stateDir, host, env = {}, verifySession
         }
       }
       const launch = action.argv.length ? launchFor(program, action.argv, env) : { argv: [], env };
-      const terminal = await core.request('terminal.run', {
-        argv: throughLoginShell(launch.argv, shell || undefined, { ...process.env, ...launch.env }), cwd: action.cwd, env: launch.env, no_parent: true, no_notify: true,
-        outlive_parent: true, keep: true,
-        labels: { 'resurrect.host': host, 'resurrect.pane': action.pane, 'resurrect.run': run },
-      });
+      let terminal;
+      try {
+        terminal = await core.request('terminal.run', {
+          argv: throughLoginShell(launch.argv, shell || undefined, { ...process.env, ...launch.env }), cwd: action.cwd, env: launch.env, no_parent: true, no_notify: true,
+          outlive_parent: true, keep: true,
+          labels: { 'resurrect.host': host, 'resurrect.pane': action.pane, 'resurrect.run': run },
+        });
+      } catch (error) {
+        // The core's message can repeat the command, and these errors are logged.
+        if (!program?.settings) throw error;
+        throw new Error(`Herdr Core could not start the program for pane ${action.pane}.`);
+      }
       created.push(terminal.address);
       if (terminal.state !== 'live') throw new Error(`Program did not start for pane ${action.pane}.`);
       action.terminal = terminal.address;

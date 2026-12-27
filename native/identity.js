@@ -81,9 +81,27 @@ function resumeArgv(identity) {
     throw new Error('An exact, valid conversation identity is required.');
   }
   if (identity.tool === 'agy') return ['agy', '--conversation', identity.session];
-  return identity.tool === 'opencode'
-    ? ['opencode', '-s', identity.session]
-    : ['claude', '--resume', identity.session];
+  if (identity.tool === 'opencode') return ['opencode', '-s', identity.session];
+  return ['claude', '--resume', identity.session,
+    ...(identity.settings ? ['--settings', identity.settings] : [])];
+}
+
+// The --settings value of a live Claude command line. It is the only start
+// option that recovery repeats. Claude takes JSON or a file path; a relative
+// path is made absolute, because a restore can start in another directory.
+function claudeSettings(argv, cwd) {
+  let value;
+  for (let i = 1; i < argv.length && argv[i] !== '--'; i++) {
+    if (argv[i] === '--settings') value = argv[++i];
+    else if (argv[i].startsWith('--settings=')) value = argv[i].slice('--settings='.length);
+  }
+  if (!value?.trim()) return undefined;
+  return value.trim().startsWith('{') ? value : path.resolve(cwd, value);
+}
+
+// A settings value can hold a secret, so a command that is shown omits it.
+function hideSettings(argv) {
+  return argv.map((word, i) => argv[i - 1] === '--settings' ? '<saved settings>' : word);
 }
 
 // Claude reads ~/.claude.json while CLAUDE_CONFIG_DIR is unset, and
@@ -145,4 +163,6 @@ function which(name, env) {
   return null;
 }
 
-module.exports = { resolveIdentity, readIdentity, resumeArgv, launchFor, throughLoginShell };
+module.exports = {
+  resolveIdentity, readIdentity, resumeArgv, claudeSettings, hideSettings, launchFor, throughLoginShell,
+};

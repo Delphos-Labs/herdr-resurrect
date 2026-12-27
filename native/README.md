@@ -16,6 +16,14 @@ Debian under Windows Subsystem for Linux and the Coder host.
 - A guarded restore executor with canonical commands and duplicate prevention.
 - Capture and restore adapters for full-file tuicr reviews, `btop` and dashboards.
 
+A recovered Claude keeps its `--settings` value, JSON or file path, so hooks and
+other settings passed at start still apply. A relative path is saved as an
+absolute one. The value is written only to the owner-only state directory, and
+the restore preview hides it. If a settings file is gone at restore time,
+recovery does not remove the option. Other start options, such as `--model`,
+permission flags, `--mcp-config` and system prompts, are not repeated: some can
+undo a later choice in the conversation, widen access, or hold more secrets.
+
 Lost programs restart by themselves. Herdr Core reruns the shell hook for a kept
 terminal that lost its program, and the hook starts the saved program there.
 No preview, approval or panel is needed. See
