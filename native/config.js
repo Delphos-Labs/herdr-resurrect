@@ -17,10 +17,11 @@ function readConfig(file = defaultConfigFile()) {
 
 function validateConfig(value) {
   if (!value || value.version !== 1) throw new Error('Install or configure the native host recorder first.');
+  // Installations before 0.4.3 wrote claudeConfigDir. It is read and ignored.
   const fields = new Set(['version', 'stateDir', 'hc', 'intervalMs', 'opencodeStateDir',
     'claudeConfigDir', 'session', 'socket', 'installDir', 'shell']);
   if (Object.keys(value).some(key => !fields.has(key))) throw new Error('Unknown recorder configuration field.');
-  for (const key of ['stateDir', 'hc', 'opencodeStateDir', 'claudeConfigDir']) {
+  for (const key of ['stateDir', 'hc', 'opencodeStateDir']) {
     if (typeof value[key] !== 'string' || !path.isAbsolute(value[key]) || /[\0\r\n]/.test(value[key])) {
       throw new Error(`Configuration needs an absolute ${key} path.`);
     }
@@ -57,8 +58,7 @@ function hostOptions(config) {
   if (!/^[a-f0-9-]{36}$/.test(host)) throw new Error('Invalid host identity.');
   return {
     host, boot: fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(),
-    opencodeStateDir: config.opencodeStateDir, claudeConfigDir: config.claudeConfigDir,
-    stateDir: config.stateDir,
+    opencodeStateDir: config.opencodeStateDir, stateDir: config.stateDir,
   };
 }
 

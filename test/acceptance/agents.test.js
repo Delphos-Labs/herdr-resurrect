@@ -166,7 +166,6 @@ test('real Claude and two same-directory OpenCode conversations survive isolated
           path.resolve(__dirname, '../fixtures/recorder-worker.js'),
           path.join(artifacts, 'recorder.log'),
           '--state-dir', state, '--opencode-state-dir', records, '--interval-ms', '1000', '--hc', core.hc,
-          '--claude-config-dir', claudeRoot,
         ], { env: { ...core.env, TEST_STOPPED: stopped }, encoding: 'utf8', timeout: 10000 });
         recorder = JSON.parse(launch).pid;
         effects.process(t, recorder);

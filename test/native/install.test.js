@@ -231,3 +231,49 @@ test('uninstall changes nothing when the changed CLI preferences cannot be read'
   assert.equal(fs.readFileSync(cli, 'utf8'), '{ // comment\n}');
   assert.ok(fs.existsSync(plan.prefix));
 });
+
+test('the installer does not save the Claude account of the shell that runs it', t => {
+  const directory = home(t);
+  const plan = planInstall({ home: directory, configHome: path.join(directory, 'config'),
+    stateHome: path.join(directory, 'state'), dataHome: path.join(directory, 'data'), shell: ['/bin/sh'],
+    env: { ...process.env, CLAUDE_CONFIG_DIR: '/swap/account-1' } });
+  assert.ok(!JSON.stringify([plan.files, plan.options]).includes('/swap/account-1'));
+});
+
+// What 0.4.2 and older left on disk: claudeConfigDir in the configuration,
+// and a manifest that records that content.
+function olderInstallation(t) {
+  const installed = installedHome(t);
+  const { plan } = installed;
+  const config = JSON.parse(fs.readFileSync(plan.configFile, 'utf8'));
+  const write = changes => {
+    const content = JSON.stringify({ ...config, ...changes }, null, 2) + '\n';
+    fs.writeFileSync(plan.configFile, content);
+    return content;
+  };
+  const content = write({ claudeConfigDir: '/swap/account-1' });
+  const file = path.join(plan.prefix, '.installation/manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  manifest.files.find(item => item.path === plan.configFile).installed =
+    require('node:crypto').createHash('sha256').update(content).digest('hex');
+  fs.writeFileSync(file, JSON.stringify(manifest));
+  fs.appendFileSync(path.join(plan.prefix, 'package.json'), '\n');
+  return { ...installed, write };
+}
+
+test('an upgrade accepts an edited claudeConfigDir and retires the field', t => {
+  const { plan, write } = olderInstallation(t);
+  assert.equal(readConfig(plan.configFile).claudeConfigDir, '/swap/account-1', 'the older format stays readable');
+  write({ claudeConfigDir: '/home/u/.claude' });
+  assert.equal(install({ ...plan.options, run: () => {} }).changed, true);
+  assert.ok(!Object.hasOwn(readConfig(plan.configFile), 'claudeConfigDir'));
+  assert.deepEqual(readConfig(plan.configFile).shell, ['fish']);
+});
+
+test('an upgrade still refuses any other edit of the recorder configuration', t => {
+  const { plan, write } = olderInstallation(t);
+  const edited = write({ claudeConfigDir: '/home/u/.claude', intervalMs: 5000 });
+  assert.throws(() => install({ ...plan.options, run: () => {} }), /changed after installation/);
+  assert.equal(fs.readFileSync(plan.configFile, 'utf8'), edited);
+  assert.ok(fs.existsSync(plan.prefix));
+});

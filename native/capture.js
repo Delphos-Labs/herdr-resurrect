@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const path = require('node:path');
@@ -56,12 +57,22 @@ function commandLine(pid) {
   return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').slice(0, -1);
 }
 
-function claudeProfile(pid, fallback) {
+// Claude uses ~/.claude when the variable is unset. No other directory can hold
+// the session record then, so a configured fallback could only hide it.
+function claudeProfile(pid) {
   const environment = fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
-  const entry = environment.find(value => value.startsWith('CLAUDE_CONFIG_DIR='));
-  const directory = entry?.slice('CLAUDE_CONFIG_DIR='.length) || fallback;
-  if (!path.isAbsolute(directory || '')) throw new Error('Claude profile directory is unavailable.');
-  return { directory, explicit: Boolean(entry) };
+  const value = name => environment.find(entry => entry.startsWith(`${name}=`))?.slice(name.length + 1);
+  const configured = value('CLAUDE_CONFIG_DIR');
+  const directory = configured || path.join(value('HOME') || os.homedir(), '.claude');
+  if (!path.isAbsolute(directory)) throw new Error('Claude profile directory is unavailable.');
+  return { directory, explicit: Boolean(configured) };
+}
+
+// Live panes with a supported program that a restart would lose, because
+// nothing identifies what to resume.
+function unresolvedPanes(snapshot) {
+  return snapshot.programs.filter(program => program.state === 'unresolved' && program.root)
+    .map(program => ({ terminal: program.terminal, reason: program.reason }));
 }
 
 async function captureLocal(core, options) {
@@ -105,7 +116,7 @@ async function captureLocal(core, options) {
     try {
       const start = processStart(candidate.pid);
       const cwd = fs.readlinkSync(`/proc/${candidate.pid}/cwd`);
-      const profile = candidate.tool === 'claude' ? claudeProfile(candidate.pid, options.claudeConfigDir) : undefined;
+      const profile = candidate.tool === 'claude' ? claudeProfile(candidate.pid) : undefined;
       const identity = AGENTS.has(candidate.tool)
         ? readIdentity({ ...candidate, start }, { ...options, ...(profile ? { claudeConfigDir: profile.directory } : {}) })
         : await captureTool(commandLine(candidate.pid).filter(Boolean), cwd, toolOptions);
@@ -132,4 +143,4 @@ async function captureLocal(core, options) {
   };
 }
 
-module.exports = { captureLocal, claudeProfile, paneAgents, panePrograms, processInventory, processStart };
+module.exports = { captureLocal, claudeProfile, unresolvedPanes, paneAgents, panePrograms, processInventory, processStart };
