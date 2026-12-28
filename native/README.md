@@ -40,6 +40,12 @@ stopping the live core or its agents.
 The new OpenCode tracker records process-start evidence. Old tracker files
 without this evidence are refused, rather than trusted after process-ID reuse.
 The recorder reads Claude's native per-process session records.
+It looks in the `CLAUDE_CONFIG_DIR` of the Claude process, or in `~/.claude` when
+that variable is unset. The `claudeConfigDir` field that older versions saved is
+ignored, and an upgrade removes it, even after a manual edit of that field.
+
+`health.json` and the panel list each live pane whose program was not identified,
+with the reason. That program would not come back after a restart.
 
 Antigravity CLI 1.5.20 is supported on Linux with its default
 `~/.gemini/antigravity-cli` storage. Capture reads the conversation presence lock

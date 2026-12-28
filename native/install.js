@@ -143,7 +143,7 @@ function packageFiles(packageRoot) {
   return result;
 }
 
-function planInstall({
+function installOptions({
   home = os.homedir(), configHome = process.env.XDG_CONFIG_HOME || path.join(home, '.config'),
   stateHome = process.env.XDG_STATE_HOME || path.join(home, '.local/state'),
   dataHome = process.env.XDG_DATA_HOME || path.join(home, '.local/share'),
@@ -151,7 +151,24 @@ function planInstall({
   node = 'auto', hc, session = 'default', intervalMs = 60000,
   shell = [process.env.SHELL || '/bin/sh'], env = process.env,
 } = {}) {
-  hc ||= defaultHc(home, env);
+  return { home, configHome, stateHome, dataHome, packageRoot, prefix, node, session, intervalMs, shell, env,
+    hc: hc || defaultHc(home, env) };
+}
+
+function recorderConfig({ stateHome, hc, session, intervalMs, prefix, env }, shell) {
+  return {
+    version: 1, stateDir: path.join(stateHome, 'herdr-resurrect/snapshots'),
+    opencodeStateDir: path.join(stateHome, 'herdr-resurrect/agents'),
+    hc, session, intervalMs,
+    installDir: prefix,
+    ...(env.HC_SOCKET ? { socket: env.HC_SOCKET } : {}),
+    shell,
+  };
+}
+
+function planInstall(input) {
+  const options = installOptions(input);
+  const { home, configHome, stateHome, dataHome, packageRoot, prefix, node, hc, session, intervalMs, shell, env } = options;
   for (const value of [home, configHome, stateHome, dataHome, packageRoot, prefix, hc]) {
     if (!path.isAbsolute(value) || /[\0\r\n]/.test(value)) throw new Error('Installation paths must be absolute.');
   }
@@ -162,14 +179,6 @@ function planInstall({
     throw new Error('The selected Node executable needs process.execve (Node 22.15 or newer).');
   }
   const configFile = path.join(configHome, 'herdr-resurrect/config.json');
-  const config = {
-    version: 1, stateDir: path.join(stateHome, 'herdr-resurrect/snapshots'),
-    opencodeStateDir: path.join(stateHome, 'herdr-resurrect/agents'),
-    claudeConfigDir: env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'),
-    hc, session, intervalMs,
-    installDir: prefix,
-    ...(env.HC_SOCKET ? { socket: env.HC_SOCKET } : {}),
-  };
   const configCore = path.join(configHome, 'herdr-core/config.toml');
   const current = readExisting(configCore);
   // /bin/sh launches the gateway, so a missing Node still opens the plain shell.
@@ -177,7 +186,7 @@ function planInstall({
     '/bin/sh', path.join(prefix, 'bin/native-shell.sh'),
     node, path.join(prefix, 'bin/native-shell.js'), '--config', configFile,
   ], shell);
-  config.shell = patch.original;
+  const config = recorderConfig(options, patch.original);
   validateConfig(config);
   const cli = path.join(configHome, 'opencode/cli.json');
   const oldCli = readExisting(cli);
@@ -212,8 +221,7 @@ function planInstall({
     version: 1, home, configHome, packageRoot, prefix, files, source: packageFiles(packageRoot),
     options: {
       home, configHome, stateHome, dataHome, packageRoot, prefix, node, hc, session, intervalMs, shell,
-      env: { ...bootEnv, CLAUDE_CONFIG_DIR: config.claudeConfigDir,
-        ...(config.socket ? { HC_SOCKET: config.socket } : {}) },
+      env: { ...bootEnv, ...(config.socket ? { HC_SOCKET: config.socket } : {}) },
     },
     originalShell: patch.original, configFile, unitFile, pathFile,
     commands: [['systemctl', '--user', 'daemon-reload'],
@@ -330,10 +338,22 @@ function withoutPlugin(file, content, plugin) {
   return JSON.stringify(preferences, null, indent).replaceAll('\n', newline) + (/\n$/.test(content) ? newline : '');
 }
 
+// Whether the recorder configuration differs from what an installation writes
+// only by claudeConfigDir. That field is retired, so replacing the file loses
+// nothing. Editing it was the repair for a wrong value saved before 0.4.3.
+function onlyProfileEdited(content, options, savedCore) {
+  try {
+    const { claudeConfigDir: _retired, ...rest } = JSON.parse(content);
+    const shell = shellPatch(savedCore, [], options.shell).original;
+    return isDeepStrictEqual(rest, recorderConfig(options, shell));
+  } catch { return false; }
+}
+
 // Reverses applyInstall. Every file must still hold exactly what was installed,
-// except the OpenCode CLI preferences, which other programs rewrite. Every file must still hold exactly what was installed,
+// except the OpenCode CLI preferences, which other programs rewrite, and, in an
+// upgrade, the retired claudeConfigDir field of the recorder configuration.
 // A later manual edit is never overwritten; nothing changes if one differs.
-function uninstall(prefix, { deactivate = true, run = execFileSync } = {}) {
+function uninstall(prefix, { deactivate = true, run = execFileSync, upgrade } = {}) {
   const record = path.join(prefix, '.installation');
   let manifest;
   try { manifest = JSON.parse(fs.readFileSync(path.join(record, 'manifest.json'), 'utf8')); } catch {
@@ -342,9 +362,19 @@ function uninstall(prefix, { deactivate = true, run = execFileSync } = {}) {
   // systemctl acts on unit names in the account's real manager. Only touch it
   // when the installation's units live under the account's real home.
   if (deactivate && !isInside(manifest.unitFile, os.userInfo().homedir)) deactivate = false;
+  const saved = index => {
+    const file = manifest.files[index];
+    if (file.before === null) return null;
+    const before = fs.readFileSync(path.join(record, `before-${index}`), 'utf8');
+    if (hash(before) !== file.before) throw new Error(`Saved copy of ${file.path} is damaged.`);
+    return before;
+  };
+  const coreIndex = manifest.files.findIndex(file => file.path.endsWith(path.join('herdr-core', 'config.toml')));
   const steps = manifest.files.map((file, index) => {
     const current = readExisting(file.path);
-    if (current.digest !== file.installed) {
+    const accepted = upgrade && file.path === manifest.configFile && coreIndex >= 0
+      && onlyProfileEdited(current.content, upgrade, saved(coreIndex) || '');
+    if (current.digest !== file.installed && !accepted) {
       // OpenCode and the user rewrite the CLI preferences. Take out only the
       // tracker entry and keep every other change.
       if (file.path.endsWith(`${path.sep}opencode${path.sep}cli.json`)) {
@@ -352,9 +382,7 @@ function uninstall(prefix, { deactivate = true, run = execFileSync } = {}) {
       }
       throw new Error(`${file.path} changed after installation; restore it by hand. Nothing was changed.`);
     }
-    const before = file.before === null ? null : fs.readFileSync(path.join(record, `before-${index}`), 'utf8');
-    if (before !== null && hash(before) !== file.before) throw new Error(`Saved copy of ${file.path} is damaged.`);
-    return { path: file.path, before };
+    return { path: file.path, before: saved(index) };
   });
   if (deactivate) {
     // Installations before the path unit have no herdr-resurrect.path.
@@ -394,7 +422,8 @@ function install({ activate = false, run = execFileSync, ...options } = {}) {
     let same = false;
     try { same = isDeepStrictEqual(packageFiles(prefix), packageFiles(packageRoot)); } catch { same = false; }
     if (same) return { installed: true, changed: false, prefix };
-    uninstall(prefix, { deactivate: activate, run });
+    uninstall(prefix, { deactivate: activate, run,
+      upgrade: installOptions({ ...options, home, dataHome, prefix, packageRoot }) });
   }
   const plan = planInstall({ ...options, home, dataHome, prefix, packageRoot });
   return { ...applyInstall(plan, { activate }), changed };

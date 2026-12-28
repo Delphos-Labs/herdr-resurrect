@@ -8,7 +8,7 @@ const { parseArgs } = require('node:util');
 const { CoreClient } = require('../native/core');
 const { SnapshotStore, readJson, atomicJson } = require('../native/store');
 const { readConfig, hostOptions, coreEnv } = require('../native/config');
-const { captureLocal, processStart } = require('../native/capture');
+const { captureLocal, processStart, unresolvedPanes } = require('../native/capture');
 const { record } = require('../native/control');
 
 async function main() {
@@ -16,7 +16,6 @@ async function main() {
     options: {
       'state-dir': { type: 'string' },
       'opencode-state-dir': { type: 'string' },
-      'claude-config-dir': { type: 'string' },
       hc: { type: 'string', default: 'hc' },
       'interval-ms': { type: 'string', default: '60000' },
       once: { type: 'boolean', default: false },
@@ -27,7 +26,6 @@ async function main() {
     stateDir: values['state-dir'], hc: values.hc, intervalMs: Number(values['interval-ms']),
     opencodeStateDir: values['opencode-state-dir']
       || path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'herdr-resurrect', 'agents'),
-    claudeConfigDir: values['claude-config-dir'] || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'),
   };
   if (!config.stateDir) throw new Error('--state-dir must name a persistent user data directory.');
   const intervalMs = config.intervalMs;
@@ -59,17 +57,19 @@ async function main() {
           ? await record(core, store, options, config).catch(error => { restores += 1; throw error; })
           : await captureLocal(core, options).then(fresh => ({ snapshot: fresh, result: store.save(fresh) }));
         if (result.saved) restores = 0;
+        const unresolved = unresolvedPanes(snapshot);
         health = {
           version: 1, host: options.host, boot: options.boot, pid: process.pid, start: processStart(process.pid),
           attemptedAt: Date.now(), capturedAt: snapshot.at,
           savedAt: result.saved ? snapshot.at : health.savedAt || null,
-          snapshotAt: result.snapshot.at, pending: result.reason || null, error: null,
+          snapshotAt: result.snapshot.at, pending: result.reason || null, unresolved, error: null,
         };
         atomicJson(config.stateDir, 'health.json', health);
         process.stdout.write(JSON.stringify({
           saved: result.saved, reason: result.reason, at: result.snapshot.at,
           ...(restored ? { restored: restored.started } : {}),
           exact: result.snapshot.programs.filter(program => program.state === 'exact').length,
+          unresolved: unresolved.map(pane => pane.terminal),
         }) + '\n');
       } catch (error) {
         if (!stopped) {

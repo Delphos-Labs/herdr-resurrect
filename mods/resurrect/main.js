@@ -128,6 +128,8 @@ export default class Resurrect extends View {
         .child(`Saving is on hold: ${health.pending}. The core shows none of the saved panes. Preview and restore them here.`)))
       .children((saved?.waiting || []).map(item => div().text_size(12).text_color(t.blocked)
         .child(`${item.terminal} · ${item.tool} is not running. ${item.problem || ""}`)))
+      .children((health?.unresolved || []).map(item => div().text_size(12).text_color(t.blocked)
+        .child(`${item.terminal} would not come back after a restart. ${item.reason || ""}`)))
       .when(Boolean(health?.error || this.error), element => element.child(div().text_size(12).text_color(t.blocked)
         .child(this.error || health.error)))
       .child(h_flex().gap(6)
