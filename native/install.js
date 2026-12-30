@@ -383,7 +383,8 @@ function withoutShellHook(file, current, saved, installed) {
   if (hash(rebuilt) !== installed || at < 0 || lines[at] !== rebuiltLines[shellLine(rebuiltLines)]) return null;
   const savedLines = saved.split('\n');
   const original = savedLines[shellLine(savedLines)];
-  lines.splice(at, 1, ...(original === undefined ? [] : [original]));
+  // A byte order mark is valid only at the start, and the line may have moved.
+  lines.splice(at, 1, ...(original === undefined ? [] : [original.replace(/^\uFEFF/, '')]));
   return lines.join('\n');
 }
 
@@ -417,15 +418,16 @@ function uninstall(prefix, { deactivate = true, run = execFileSync, upgrade } = 
       // OpenCode and the user rewrite the CLI preferences. Take out only the
       // tracker entry and keep every other change.
       if (file.path.endsWith(`${path.sep}opencode${path.sep}cli.json`)) {
-        return { path: file.path, before: withoutPlugin(file.path, current.content, path.join(prefix, 'integrations/opencode')) };
+        return { path: file.path, read: current.digest,
+          before: withoutPlugin(file.path, current.content, path.join(prefix, 'integrations/opencode')) };
       }
       if (index === coreIndex) {
         const before = withoutShellHook(file.path, current.content, saved(index) || '', file.installed);
-        if (before !== null) return { path: file.path, before };
+        if (before !== null) return { path: file.path, before, read: current.digest };
       }
       throw new Error(`${file.path} changed after installation; restore it by hand. Nothing was changed.`);
     }
-    return { path: file.path, before: saved(index) };
+    return { path: file.path, before: saved(index), read: current.digest };
   });
   if (deactivate) {
     // Installations before the path unit have no herdr-resurrect.path.
@@ -435,6 +437,12 @@ function uninstall(prefix, { deactivate = true, run = execFileSync, upgrade } = 
     } catch { /* not installed by that version */ }
     run('systemctl', ['--user', 'disable', '--now', 'herdr-resurrect.service'],
       { stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
+  }
+  // Stopping the services takes time. Keep a file that was saved meanwhile.
+  for (const step of steps) {
+    if (readExisting(step.path).digest !== step.read) {
+      throw new Error(`${step.path} changed during removal; run again. No file was changed.`);
+    }
   }
   for (const step of steps) {
     if (step.before === null) fs.rmSync(step.path, { force: true });

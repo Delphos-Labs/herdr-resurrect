@@ -117,18 +117,6 @@ test('uninstall restores every file exactly and removes the installation', t => 
   assert.equal(fs.existsSync(plan.pathFile), false);
 });
 
-test('uninstall changes nothing when an installed file was edited afterwards', t => {
-  const { plan, configHome } = installedHome(t);
-  const core = path.join(configHome, 'herdr-core/config.toml');
-  fs.writeFileSync(core, fs.readFileSync(core, 'utf8').replace('"fish"', '"bash"'));
-  const edited = fs.readFileSync(core, 'utf8');
-  const calls = [];
-  assert.throws(() => uninstall(plan.prefix, { run: (...args) => calls.push(args) }), /changed after installation/);
-  assert.equal(fs.readFileSync(core, 'utf8'), edited);
-  assert.ok(fs.existsSync(plan.prefix));
-  assert.deepEqual(calls, []);
-});
-
 // A person tunes Herdr Core in the same file, above or below the shell line.
 for (const [name, before, after] of [
   ['with a shell line', '# keep\nshell = ["fish"] # mine\nnotes = false\n',
@@ -219,6 +207,29 @@ test('a removal reports a core config that is not valid TOML', t => {
   const edited = fs.readFileSync(file, 'utf8');
   assert.throws(() => uninstall(plan.prefix, { run: () => {} }), /config\.toml is not valid TOML[\s\S]*Nothing was changed/);
   assert.equal(fs.readFileSync(file, 'utf8'), edited);
+});
+
+test('an upgrade and a removal keep a byte order mark out of the middle of the core config', t => {
+  const { plan, configHome } = installedHome(t, { core: '\uFEFFshell = ["fish"]\n' });
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  fs.writeFileSync(file, 'draft_wait = 90\n' + fs.readFileSync(file, 'utf8'));
+  fs.appendFileSync(path.join(plan.prefix, 'package.json'), '\n');
+  assert.equal(install({ ...plan.options, run: () => {} }).changed, true);
+  uninstall(plan.prefix, { run: () => {} });
+  assert.equal(fs.readFileSync(file, 'utf8'), 'draft_wait = 90\nshell = ["fish"]\n');
+});
+
+test('a removal writes nothing over a file saved while the services stop', t => {
+  const { plan, configHome } = installedHome(t);
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  fs.appendFileSync(file, 'draft_wait = 90\n');
+  t.mock.method(os, 'userInfo', () => ({ homedir: path.dirname(plan.home), username: 'test' }));
+  const saved = fs.readFileSync(file, 'utf8') + 'notes = false\n';
+  const config = fs.readFileSync(plan.configFile, 'utf8');
+  assert.throws(() => uninstall(plan.prefix, { run: () => fs.writeFileSync(file, saved) }), /changed during removal/);
+  assert.equal(fs.readFileSync(file, 'utf8'), saved);
+  assert.equal(fs.readFileSync(plan.configFile, 'utf8'), config);
+  assert.ok(fs.existsSync(plan.prefix));
 });
 
 test('service commands escape systemd expansion and do not save credentials', () => {
