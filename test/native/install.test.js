@@ -72,15 +72,14 @@ test('changed configuration and edited installation plans cannot be applied', t 
   assert.equal(fs.existsSync(plan.prefix), false);
 });
 
-function installedHome(t) {
+function installedHome(t, { core = '# keep\nshell = ["fish"]\n' } = {}) {
   const directory = home(t);
   const configHome = path.join(directory, '.config');
   fs.mkdirSync(path.join(configHome, 'opencode'), { recursive: true });
   fs.mkdirSync(path.join(configHome, 'herdr-core'), { recursive: true });
   const cli = '{"plugins":["existing"]}\n';
-  const core = '# keep\nshell = ["fish"]\n';
   fs.writeFileSync(path.join(configHome, 'opencode/cli.json'), cli);
-  fs.writeFileSync(path.join(configHome, 'herdr-core/config.toml'), core);
+  if (core !== null) fs.writeFileSync(path.join(configHome, 'herdr-core/config.toml'), core);
   const plan = planInstall({ home: directory, configHome, stateHome: path.join(directory, 'state'),
     dataHome: path.join(directory, 'data'), shell: ['/bin/sh'] });
   applyInstall(plan);
@@ -121,7 +120,7 @@ test('uninstall restores every file exactly and removes the installation', t => 
 test('uninstall changes nothing when an installed file was edited afterwards', t => {
   const { plan, configHome } = installedHome(t);
   const core = path.join(configHome, 'herdr-core/config.toml');
-  fs.appendFileSync(core, 'notes = true\n');
+  fs.writeFileSync(core, fs.readFileSync(core, 'utf8').replace('"fish"', '"bash"'));
   const edited = fs.readFileSync(core, 'utf8');
   const calls = [];
   assert.throws(() => uninstall(plan.prefix, { run: (...args) => calls.push(args) }), /changed after installation/);
@@ -129,6 +128,62 @@ test('uninstall changes nothing when an installed file was edited afterwards', t
   assert.ok(fs.existsSync(plan.prefix));
   assert.deepEqual(calls, []);
 });
+
+// A person tunes Herdr Core in the same file, above or below the shell line.
+for (const [name, before, after] of [
+  ['with a shell line', '# keep\nshell = ["fish"] # mine\nnotes = false\n',
+    '# keep\nshell = ["fish"] # mine\nnotes = true\ndraft_wait = 90\n'],
+  ['without a shell line', 'notes = false\n', 'notes = true\ndraft_wait = 90\n'],
+  ['that did not exist', null, 'draft_wait = 90\n'],
+]) {
+  const edit = core => {
+    const text = fs.readFileSync(core, 'utf8').replace('notes = false\n', 'notes = true\n') + 'draft_wait = 90\n';
+    fs.writeFileSync(core, text);
+    return text;
+  };
+
+  test(`an upgrade keeps the lines added to a core config ${name}`, t => {
+    const { plan, configHome } = installedHome(t, { core: before });
+    const core = path.join(configHome, 'herdr-core/config.toml');
+    const edited = edit(core);
+    fs.appendFileSync(path.join(plan.prefix, 'package.json'), '\n');
+    assert.equal(install({ ...plan.options, run: () => {} }).changed, true);
+    assert.equal(fs.readFileSync(core, 'utf8'), edited);
+    uninstall(plan.prefix, { run: () => {} });
+    assert.equal(fs.readFileSync(core, 'utf8'), after, 'the new installation saved the edited file');
+  });
+
+  test(`a removal keeps the lines added to a core config ${name}`, t => {
+    const { plan, configHome } = installedHome(t, { core: before });
+    const core = path.join(configHome, 'herdr-core/config.toml');
+    edit(core);
+    uninstall(plan.prefix, { run: () => {} });
+    assert.equal(fs.readFileSync(core, 'utf8'), after);
+    assert.equal(fs.existsSync(plan.prefix), false);
+  });
+}
+
+for (const [name, change] of [
+  ['another program', text => text.replace('"fish"', '"bash"')],
+  ['another gateway', text => text.replace('"auto"', '"/node"')],
+  ['a new comment', text => text.replace(/^(shell = .*)$/m, '$1 # mine')],
+  ['no shell line', text => text.replace(/^shell = .*\n/m, '')],
+  ['the line moved into a table', text => text.replace(/^(shell = .*\n)/m, '[other]\n$1')],
+]) {
+  test(`an upgrade and a removal refuse a core config with ${name}`, t => {
+    const { plan, configHome } = installedHome(t);
+    const core = path.join(configHome, 'herdr-core/config.toml');
+    const installed = fs.readFileSync(core, 'utf8');
+    const edited = change(installed) + 'draft_wait = 90\n';
+    assert.notEqual(edited, installed + 'draft_wait = 90\n', 'the shell setting changed');
+    fs.writeFileSync(core, edited);
+    fs.appendFileSync(path.join(plan.prefix, 'package.json'), '\n');
+    assert.throws(() => install({ ...plan.options, run: () => {} }), /changed after installation/);
+    assert.throws(() => uninstall(plan.prefix, { run: () => {} }), /changed after installation/);
+    assert.equal(fs.readFileSync(core, 'utf8'), edited);
+    assert.ok(fs.existsSync(plan.prefix));
+  });
+}
 
 test('service commands escape systemd expansion and do not save credentials', () => {
   const unit = serviceUnit({

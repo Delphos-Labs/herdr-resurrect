@@ -44,6 +44,10 @@ It looks in the `CLAUDE_CONFIG_DIR` of the Claude process, or in `~/.claude` whe
 that variable is unset. The `claudeConfigDir` field that older versions saved is
 ignored, and an upgrade removes it, even after a manual edit of that field.
 
+You can edit Herdr Core's `config.toml` after installation, for example to add
+`draft_wait`. An upgrade and a removal keep your lines. They stop, and change
+nothing, if the installed `shell` line changed.
+
 `health.json` and the panel list each live pane whose program was not identified,
 with the reason. That program would not come back after a restart.
 

@@ -27,6 +27,14 @@ function readExisting(file) {
   }
 }
 
+// The only line that sets the top-level shell, or -1.
+function shellLine(lines) {
+  const table = lines.findIndex(value => /^\s*\[/.test(value));
+  const found = lines.flatMap((value, index) =>
+    (table < 0 || index < table) && /^\s*shell\s*=/.test(value) ? [index] : []);
+  return found.length === 1 ? found[0] : -1;
+}
+
 function shellPatch(text, gateway, fallback) {
   const parsed = parseToml(text);
   const original = parsed.shell || fallback;
@@ -42,14 +50,12 @@ function shellPatch(text, gateway, fallback) {
   if (parsed.shell === undefined) content = line + '\n' + text;
   else {
     const lines = text.split('\n');
-    const table = lines.findIndex(value => /^\s*\[/.test(value));
-    const candidates = lines.map((value, index) => ({ value, index }))
-      .filter(item => (table < 0 || item.index < table) && /^\s*shell\s*=/.test(item.value));
-    if (candidates.length !== 1 || !/^\s*shell\s*=\s*\[.*\]\s*(?:#.*)?$/.test(candidates[0].value)) {
+    const at = shellLine(lines);
+    if (at < 0 || !/^\s*shell\s*=\s*\[.*\]\s*(?:#.*)?$/.test(lines[at])) {
       throw new Error('Automatic installation supports a single-line top-level shell setting. Review a manual edit instead.');
     }
-    const comment = candidates[0].value.match(/\]\s*(#.*)$/)?.[1];
-    lines[candidates[0].index] = line + (comment ? ' ' + comment : '');
+    const comment = lines[at].match(/\]\s*(#.*)$/)?.[1];
+    lines[at] = line + (comment ? ' ' + comment : '');
     content = lines.join('\n');
   }
   const after = parseToml(content);
@@ -349,10 +355,36 @@ function onlyProfileEdited(content, options, savedCore) {
   } catch { return false; }
 }
 
+// An edited core config with its shell setting restored and every other line
+// kept, or null when the shell line is not the installed one. The manifest holds
+// only digests: the line is the installed one when it turns the saved copy back
+// into the installed content.
+function withoutShellHook(current, saved, installed) {
+  try {
+    const lines = current.split('\n');
+    const at = shellLine(lines);
+    const parsed = parseToml(current);
+    const separator = parsed.shell.indexOf('--');
+    const rebuilt = shellPatch(saved, parsed.shell.slice(0, separator), parsed.shell.slice(separator + 1)).content;
+    const rebuiltLines = rebuilt.split('\n');
+    if (hash(rebuilt) !== installed || lines[at] !== rebuiltLines[shellLine(rebuiltLines)]) return null;
+    const savedLines = saved.split('\n');
+    const original = savedLines[shellLine(savedLines)];
+    lines.splice(at, 1, ...(original === undefined ? [] : [original]));
+    const content = lines.join('\n');
+    // Nothing but the shell setting may differ from the edited file.
+    const shell = parseToml(saved).shell;
+    if (shell === undefined) delete parsed.shell;
+    else parsed.shell = shell;
+    return isDeepStrictEqual(parseToml(content), parsed) ? content : null;
+  } catch { return null; }
+}
+
 // Reverses applyInstall. Every file must still hold exactly what was installed,
-// except the OpenCode CLI preferences, which other programs rewrite, and, in an
+// except the OpenCode CLI preferences, which other programs rewrite, the core
+// configuration outside its shell line, which a person tunes, and, in an
 // upgrade, the retired claudeConfigDir field of the recorder configuration.
-// A later manual edit is never overwritten; nothing changes if one differs.
+// A later manual edit is never overwritten; nothing changes if another differs.
 function uninstall(prefix, { deactivate = true, run = execFileSync, upgrade } = {}) {
   const record = path.join(prefix, '.installation');
   let manifest;
@@ -379,6 +411,10 @@ function uninstall(prefix, { deactivate = true, run = execFileSync, upgrade } = 
       // tracker entry and keep every other change.
       if (file.path.endsWith(`${path.sep}opencode${path.sep}cli.json`)) {
         return { path: file.path, before: withoutPlugin(file.path, current.content, path.join(prefix, 'integrations/opencode')) };
+      }
+      if (index === coreIndex) {
+        const before = withoutShellHook(current.content, saved(index) || '', file.installed);
+        if (before !== null) return { path: file.path, before };
       }
       throw new Error(`${file.path} changed after installation; restore it by hand. Nothing was changed.`);
     }
