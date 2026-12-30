@@ -27,12 +27,19 @@ function readExisting(file) {
   }
 }
 
-// The only line that sets the top-level shell, or -1.
+// The line that holds the whole top-level shell setting, or -1. Replacing it
+// changes that setting and nothing else, which no line in a table or in a
+// multiline value does.
 function shellLine(lines) {
-  const table = lines.findIndex(value => /^\s*\[/.test(value));
-  const found = lines.flatMap((value, index) =>
-    (table < 0 || index < table) && /^\s*shell\s*=/.test(value) ? [index] : []);
-  return found.length === 1 ? found[0] : -1;
+  const probe = ['probe'];
+  return lines.findIndex((value, index) => {
+    if (!/^\s*shell\s*=/.test(value)) return false;
+    try {
+      const expected = parseToml(lines.join('\n'));
+      expected.shell = probe;
+      return isDeepStrictEqual(parseToml(lines.with(index, `shell = ${JSON.stringify(probe)}`).join('\n')), expected);
+    } catch { return false; }
+  });
 }
 
 function shellPatch(text, gateway, fallback) {
@@ -359,25 +366,25 @@ function onlyProfileEdited(content, options, savedCore) {
 // kept, or null when the shell line is not the installed one. The manifest holds
 // only digests: the line is the installed one when it turns the saved copy back
 // into the installed content.
-function withoutShellHook(current, saved, installed) {
+function withoutShellHook(file, current, saved, installed) {
+  let parsed;
+  try { parsed = parseToml(current); } catch (error) {
+    throw new Error(`${file} is not valid TOML; fix it and run again. Nothing was changed.\n${error.message}`);
+  }
+  if (!Array.isArray(parsed.shell)) return null;
+  const separator = parsed.shell.indexOf('--');
+  let rebuilt;
   try {
-    const lines = current.split('\n');
-    const at = shellLine(lines);
-    const parsed = parseToml(current);
-    const separator = parsed.shell.indexOf('--');
-    const rebuilt = shellPatch(saved, parsed.shell.slice(0, separator), parsed.shell.slice(separator + 1)).content;
-    const rebuiltLines = rebuilt.split('\n');
-    if (hash(rebuilt) !== installed || lines[at] !== rebuiltLines[shellLine(rebuiltLines)]) return null;
-    const savedLines = saved.split('\n');
-    const original = savedLines[shellLine(savedLines)];
-    lines.splice(at, 1, ...(original === undefined ? [] : [original]));
-    const content = lines.join('\n');
-    // Nothing but the shell setting may differ from the edited file.
-    const shell = parseToml(saved).shell;
-    if (shell === undefined) delete parsed.shell;
-    else parsed.shell = shell;
-    return isDeepStrictEqual(parseToml(content), parsed) ? content : null;
-  } catch { return null; }
+    rebuilt = shellPatch(saved, parsed.shell.slice(0, separator), parsed.shell.slice(separator + 1)).content;
+  } catch { return null; } // A shell setting that no installation writes.
+  const lines = current.split('\n');
+  const at = shellLine(lines);
+  const rebuiltLines = rebuilt.split('\n');
+  if (hash(rebuilt) !== installed || at < 0 || lines[at] !== rebuiltLines[shellLine(rebuiltLines)]) return null;
+  const savedLines = saved.split('\n');
+  const original = savedLines[shellLine(savedLines)];
+  lines.splice(at, 1, ...(original === undefined ? [] : [original]));
+  return lines.join('\n');
 }
 
 // Reverses applyInstall. Every file must still hold exactly what was installed,
@@ -413,7 +420,7 @@ function uninstall(prefix, { deactivate = true, run = execFileSync, upgrade } = 
         return { path: file.path, before: withoutPlugin(file.path, current.content, path.join(prefix, 'integrations/opencode')) };
       }
       if (index === coreIndex) {
-        const before = withoutShellHook(current.content, saved(index) || '', file.installed);
+        const before = withoutShellHook(file.path, current.content, saved(index) || '', file.installed);
         if (before !== null) return { path: file.path, before };
       }
       throw new Error(`${file.path} changed after installation; restore it by hand. Nothing was changed.`);

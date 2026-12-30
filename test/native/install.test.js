@@ -185,6 +185,42 @@ for (const [name, change] of [
   });
 }
 
+// A line of a nested array starts like a table header.
+for (const [name, core] of [['with a shell line', 'shell = ["fish"]\n'], ['without a shell line', '']]) {
+  test(`an upgrade and a removal accept a nested array above the shell line of a core config ${name}`, t => {
+    const { plan, configHome } = installedHome(t, { core });
+    const file = path.join(configHome, 'herdr-core/config.toml');
+    const added = 'extra = [\n  [1],\n]\n';
+    const edited = added + fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, edited);
+    fs.appendFileSync(path.join(plan.prefix, 'package.json'), '\n');
+    assert.equal(install({ ...plan.options, run: () => {} }).changed, true);
+    // An installation puts a shell line that did not exist at the top.
+    assert.equal(fs.readFileSync(file, 'utf8'), core ? edited : edited.slice(added.length) + added);
+    uninstall(plan.prefix, { run: () => {} });
+    assert.equal(fs.readFileSync(file, 'utf8'), added + core);
+  });
+}
+
+test('a removal refuses a changed shell line beside text that looks like one', t => {
+  const { plan, configHome } = installedHome(t, { core: 'text = """\nshell = 1\nshell = 2\n"""\n' });
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  const [shell, ...rest] = fs.readFileSync(file, 'utf8').split('\n');
+  const edited = rest.join('\n') + shell + ' # mine';
+  fs.writeFileSync(file, edited);
+  assert.throws(() => uninstall(plan.prefix, { run: () => {} }), /changed after installation/);
+  assert.equal(fs.readFileSync(file, 'utf8'), edited);
+});
+
+test('a removal reports a core config that is not valid TOML', t => {
+  const { plan, configHome } = installedHome(t);
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  fs.appendFileSync(file, 'draft_wait =\n');
+  const edited = fs.readFileSync(file, 'utf8');
+  assert.throws(() => uninstall(plan.prefix, { run: () => {} }), /config\.toml is not valid TOML[\s\S]*Nothing was changed/);
+  assert.equal(fs.readFileSync(file, 'utf8'), edited);
+});
+
 test('service commands escape systemd expansion and do not save credentials', () => {
   const unit = serviceUnit({
     node: '/node', prefix: '/home/u/a%hb/$name', configFile: '/config', home: '/home/u',
