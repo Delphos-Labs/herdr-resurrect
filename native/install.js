@@ -54,8 +54,11 @@ function shellPatch(text, gateway, fallback) {
   if (path.basename(original[0]) === 'tmux') throw new Error('Choose a real shell before replacing tmux.');
   const line = `shell = ${JSON.stringify([...gateway, '--', ...original])}`;
   let content;
-  if (parsed.shell === undefined) content = line + '\n' + text;
-  else {
+  if (parsed.shell === undefined) {
+    // A byte order mark is valid only at the start of the file.
+    const mark = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+    content = mark + line + '\n' + text.slice(mark.length);
+  } else {
     const lines = text.split('\n');
     const at = shellLine(lines);
     if (at < 0 || !/^\s*shell\s*=\s*\[.*\]\s*(?:#.*)?$/.test(lines[at])) {
@@ -439,10 +442,14 @@ function uninstall(prefix, { deactivate = true, run = execFileSync, upgrade } = 
       { stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
   }
   // Stopping the services takes time. Keep a file that was saved meanwhile.
-  for (const step of steps) {
-    if (readExisting(step.path).digest !== step.read) {
-      throw new Error(`${step.path} changed during removal; run again. No file was changed.`);
-    }
+  const saving = steps.find(step => readExisting(step.path).digest !== step.read);
+  if (saving) {
+    // Installations before the path unit enabled the service itself.
+    const unit = manifest.files.some(file => file.path.endsWith('.path'))
+      ? 'herdr-resurrect.path' : 'herdr-resurrect.service';
+    if (deactivate) run('systemctl', ['--user', 'enable', '--now', unit],
+      { stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
+    throw new Error(`${saving.path} changed during removal; run again. No file was changed.`);
   }
   for (const step of steps) {
     if (step.before === null) fs.rmSync(step.path, { force: true });

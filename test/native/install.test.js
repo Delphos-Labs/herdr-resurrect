@@ -219,6 +219,17 @@ test('an upgrade and a removal keep a byte order mark out of the middle of the c
   assert.equal(fs.readFileSync(file, 'utf8'), 'draft_wait = 90\nshell = ["fish"]\n');
 });
 
+test('an upgrade keeps a byte order mark that was added to a core config without a shell line', t => {
+  const { plan, configHome } = installedHome(t, { core: '' });
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  fs.writeFileSync(file, '\uFEFF# mine\n' + fs.readFileSync(file, 'utf8'));
+  fs.appendFileSync(path.join(plan.prefix, 'package.json'), '\n');
+  assert.equal(install({ ...plan.options, run: () => {} }).changed, true);
+  assert.ok(fs.readFileSync(file, 'utf8').startsWith('\uFEFFshell = '));
+  uninstall(plan.prefix, { run: () => {} });
+  assert.equal(fs.readFileSync(file, 'utf8'), '\uFEFF# mine\n');
+});
+
 test('a removal writes nothing over a file saved while the services stop', t => {
   const { plan, configHome } = installedHome(t);
   const file = path.join(configHome, 'herdr-core/config.toml');
@@ -226,7 +237,10 @@ test('a removal writes nothing over a file saved while the services stop', t => 
   t.mock.method(os, 'userInfo', () => ({ homedir: path.dirname(plan.home), username: 'test' }));
   const saved = fs.readFileSync(file, 'utf8') + 'notes = false\n';
   const config = fs.readFileSync(plan.configFile, 'utf8');
-  assert.throws(() => uninstall(plan.prefix, { run: () => fs.writeFileSync(file, saved) }), /changed during removal/);
+  const calls = [];
+  const run = (command, args) => { calls.push(args.join(' ')); fs.writeFileSync(file, saved); };
+  assert.throws(() => uninstall(plan.prefix, { run }), /changed during removal/);
+  assert.equal(calls.at(-1), '--user enable --now herdr-resurrect.path', 'recovery is on again');
   assert.equal(fs.readFileSync(file, 'utf8'), saved);
   assert.equal(fs.readFileSync(plan.configFile, 'utf8'), config);
   assert.ok(fs.existsSync(plan.prefix));
