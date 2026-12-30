@@ -72,15 +72,14 @@ test('changed configuration and edited installation plans cannot be applied', t 
   assert.equal(fs.existsSync(plan.prefix), false);
 });
 
-function installedHome(t) {
+function installedHome(t, { core = '# keep\nshell = ["fish"]\n' } = {}) {
   const directory = home(t);
   const configHome = path.join(directory, '.config');
   fs.mkdirSync(path.join(configHome, 'opencode'), { recursive: true });
   fs.mkdirSync(path.join(configHome, 'herdr-core'), { recursive: true });
   const cli = '{"plugins":["existing"]}\n';
-  const core = '# keep\nshell = ["fish"]\n';
   fs.writeFileSync(path.join(configHome, 'opencode/cli.json'), cli);
-  fs.writeFileSync(path.join(configHome, 'herdr-core/config.toml'), core);
+  if (core !== null) fs.writeFileSync(path.join(configHome, 'herdr-core/config.toml'), core);
   const plan = planInstall({ home: directory, configHome, stateHome: path.join(directory, 'state'),
     dataHome: path.join(directory, 'data'), shell: ['/bin/sh'] });
   applyInstall(plan);
@@ -118,16 +117,157 @@ test('uninstall restores every file exactly and removes the installation', t => 
   assert.equal(fs.existsSync(plan.pathFile), false);
 });
 
-test('uninstall changes nothing when an installed file was edited afterwards', t => {
+// A person tunes Herdr Core in the same file, above or below the shell line.
+for (const [name, before, after] of [
+  ['with a shell line', '# keep\nshell = ["fish"] # mine\nnotes = false\n',
+    '# keep\nshell = ["fish"] # mine\nnotes = true\ndraft_wait = 90\n'],
+  ['without a shell line', 'notes = false\n', 'notes = true\ndraft_wait = 90\n'],
+  ['that did not exist', null, 'draft_wait = 90\n'],
+]) {
+  const edit = core => {
+    const text = fs.readFileSync(core, 'utf8').replace('notes = false\n', 'notes = true\n') + 'draft_wait = 90\n';
+    fs.writeFileSync(core, text);
+    return text;
+  };
+
+  test(`an upgrade keeps the lines added to a core config ${name}`, t => {
+    const { plan, configHome } = installedHome(t, { core: before });
+    const core = path.join(configHome, 'herdr-core/config.toml');
+    const edited = edit(core);
+    fs.appendFileSync(path.join(plan.prefix, 'package.json'), '\n');
+    assert.equal(install({ ...plan.options, run: () => {} }).changed, true);
+    assert.equal(fs.readFileSync(core, 'utf8'), edited);
+    uninstall(plan.prefix, { run: () => {} });
+    assert.equal(fs.readFileSync(core, 'utf8'), after, 'the new installation saved the edited file');
+  });
+
+  test(`a removal keeps the lines added to a core config ${name}`, t => {
+    const { plan, configHome } = installedHome(t, { core: before });
+    const core = path.join(configHome, 'herdr-core/config.toml');
+    edit(core);
+    uninstall(plan.prefix, { run: () => {} });
+    assert.equal(fs.readFileSync(core, 'utf8'), after);
+    assert.equal(fs.existsSync(plan.prefix), false);
+  });
+}
+
+for (const [name, change] of [
+  ['another program', text => text.replace('"fish"', '"bash"')],
+  ['another gateway', text => text.replace('"auto"', '"/node"')],
+  ['a new comment', text => text.replace(/^(shell = .*)$/m, '$1 # mine')],
+  ['no shell line', text => text.replace(/^shell = .*\n/m, '')],
+  ['the line moved into a table', text => text.replace(/^(shell = .*\n)/m, '[other]\n$1')],
+]) {
+  test(`an upgrade and a removal refuse a core config with ${name}`, t => {
+    const { plan, configHome } = installedHome(t);
+    const core = path.join(configHome, 'herdr-core/config.toml');
+    const installed = fs.readFileSync(core, 'utf8');
+    const edited = change(installed) + 'draft_wait = 90\n';
+    assert.notEqual(edited, installed + 'draft_wait = 90\n', 'the shell setting changed');
+    fs.writeFileSync(core, edited);
+    fs.appendFileSync(path.join(plan.prefix, 'package.json'), '\n');
+    assert.throws(() => install({ ...plan.options, run: () => {} }), /changed after installation/);
+    assert.throws(() => uninstall(plan.prefix, { run: () => {} }), /changed after installation/);
+    assert.equal(fs.readFileSync(core, 'utf8'), edited);
+    assert.ok(fs.existsSync(plan.prefix));
+  });
+}
+
+// A line of a nested array starts like a table header.
+for (const [name, core] of [['with a shell line', 'shell = ["fish"]\n'], ['without a shell line', '']]) {
+  test(`an upgrade and a removal accept a nested array above the shell line of a core config ${name}`, t => {
+    const { plan, configHome } = installedHome(t, { core });
+    const file = path.join(configHome, 'herdr-core/config.toml');
+    const added = 'extra = [\n  [1],\n]\n';
+    const edited = added + fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, edited);
+    fs.appendFileSync(path.join(plan.prefix, 'package.json'), '\n');
+    assert.equal(install({ ...plan.options, run: () => {} }).changed, true);
+    // An installation puts a shell line that did not exist at the top.
+    assert.equal(fs.readFileSync(file, 'utf8'), core ? edited : edited.slice(added.length) + added);
+    uninstall(plan.prefix, { run: () => {} });
+    assert.equal(fs.readFileSync(file, 'utf8'), added + core);
+  });
+}
+
+test('a removal refuses a changed shell line beside text that looks like one', t => {
+  const { plan, configHome } = installedHome(t, { core: 'text = """\nshell = 1\nshell = 2\n"""\n' });
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  const [shell, ...rest] = fs.readFileSync(file, 'utf8').split('\n');
+  const edited = rest.join('\n') + shell + ' # mine';
+  fs.writeFileSync(file, edited);
+  assert.throws(() => uninstall(plan.prefix, { run: () => {} }), /changed after installation/);
+  assert.equal(fs.readFileSync(file, 'utf8'), edited);
+});
+
+test('a removal reports a core config that is not valid TOML', t => {
   const { plan, configHome } = installedHome(t);
-  const core = path.join(configHome, 'herdr-core/config.toml');
-  fs.appendFileSync(core, 'notes = true\n');
-  const edited = fs.readFileSync(core, 'utf8');
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  fs.appendFileSync(file, 'draft_wait =\n');
+  const edited = fs.readFileSync(file, 'utf8');
+  assert.throws(() => uninstall(plan.prefix, { run: () => {} }), /config\.toml is not valid TOML[\s\S]*Nothing was changed/);
+  assert.equal(fs.readFileSync(file, 'utf8'), edited);
+});
+
+test('an upgrade and a removal keep a byte order mark out of the middle of the core config', t => {
+  const { plan, configHome } = installedHome(t, { core: '\uFEFFshell = ["fish"]\n' });
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  fs.writeFileSync(file, 'draft_wait = 90\n' + fs.readFileSync(file, 'utf8'));
+  fs.appendFileSync(path.join(plan.prefix, 'package.json'), '\n');
+  assert.equal(install({ ...plan.options, run: () => {} }).changed, true);
+  uninstall(plan.prefix, { run: () => {} });
+  assert.equal(fs.readFileSync(file, 'utf8'), 'draft_wait = 90\nshell = ["fish"]\n');
+});
+
+test('an upgrade keeps a byte order mark that was added to a core config without a shell line', t => {
+  const { plan, configHome } = installedHome(t, { core: '' });
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  fs.writeFileSync(file, '\uFEFF# mine\n' + fs.readFileSync(file, 'utf8'));
+  fs.appendFileSync(path.join(plan.prefix, 'package.json'), '\n');
+  assert.equal(install({ ...plan.options, run: () => {} }).changed, true);
+  assert.ok(fs.readFileSync(file, 'utf8').startsWith('\uFEFFshell = '));
+  uninstall(plan.prefix, { run: () => {} });
+  assert.equal(fs.readFileSync(file, 'utf8'), '\uFEFF# mine\n');
+});
+
+test('a removal writes nothing over a file saved while the services stop', t => {
+  const { plan, configHome } = installedHome(t);
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  fs.appendFileSync(file, 'draft_wait = 90\n');
+  t.mock.method(os, 'userInfo', () => ({ homedir: path.dirname(plan.home), username: 'test' }));
+  const saved = fs.readFileSync(file, 'utf8') + 'notes = false\n';
+  const config = fs.readFileSync(plan.configFile, 'utf8');
   const calls = [];
-  assert.throws(() => uninstall(plan.prefix, { run: (...args) => calls.push(args) }), /changed after installation/);
-  assert.equal(fs.readFileSync(core, 'utf8'), edited);
+  const run = (command, args) => { calls.push(args.join(' ')); fs.writeFileSync(file, saved); };
+  assert.throws(() => uninstall(plan.prefix, { run }), /changed during removal/);
+  assert.equal(calls.at(-1), '--user enable --now herdr-resurrect.path', 'recovery is on again');
+  assert.equal(fs.readFileSync(file, 'utf8'), saved);
+  assert.equal(fs.readFileSync(plan.configFile, 'utf8'), config);
   assert.ok(fs.existsSync(plan.prefix));
-  assert.deepEqual(calls, []);
+});
+
+test('a removal restores a shell line from a CRLF core config as valid TOML', t => {
+  const { plan, configHome } = installedHome(t, { core: 'shell = ["fish"]\r\nnotes = false\r\n' });
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  const [shell, ...rest] = fs.readFileSync(file, 'utf8').split('\n');
+  fs.writeFileSync(file, rest.join('\n') + shell);
+  uninstall(plan.prefix, { run: () => {} });
+  assert.equal(fs.readFileSync(file, 'utf8'), 'notes = false\r\nshell = ["fish"]');
+});
+
+test('a removal turns recovery on again when a file cannot be read again', t => {
+  const { plan, configHome } = installedHome(t);
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  t.mock.method(os, 'userInfo', () => ({ homedir: path.dirname(plan.home), username: 'test' }));
+  const calls = [];
+  const run = (command, args) => {
+    calls.push(args.join(' '));
+    fs.rmSync(file, { force: true });
+    fs.symlinkSync(plan.configFile, file);
+  };
+  assert.throws(() => uninstall(plan.prefix, { run }), /changed during removal/);
+  assert.equal(calls.at(-1), '--user enable --now herdr-resurrect.path');
+  assert.ok(fs.existsSync(plan.prefix));
 });
 
 test('service commands escape systemd expansion and do not save credentials', () => {

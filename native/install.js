@@ -27,6 +27,21 @@ function readExisting(file) {
   }
 }
 
+// The line that holds the whole top-level shell setting, or -1. Replacing it
+// changes that setting and nothing else, which no line in a table or in a
+// multiline value does.
+function shellLine(lines) {
+  const probe = ['probe'];
+  return lines.findIndex((value, index) => {
+    if (!/^\s*shell\s*=/.test(value)) return false;
+    try {
+      const expected = parseToml(lines.join('\n'));
+      expected.shell = probe;
+      return isDeepStrictEqual(parseToml(lines.with(index, `shell = ${JSON.stringify(probe)}`).join('\n')), expected);
+    } catch { return false; }
+  });
+}
+
 function shellPatch(text, gateway, fallback) {
   const parsed = parseToml(text);
   const original = parsed.shell || fallback;
@@ -39,17 +54,18 @@ function shellPatch(text, gateway, fallback) {
   if (path.basename(original[0]) === 'tmux') throw new Error('Choose a real shell before replacing tmux.');
   const line = `shell = ${JSON.stringify([...gateway, '--', ...original])}`;
   let content;
-  if (parsed.shell === undefined) content = line + '\n' + text;
-  else {
+  if (parsed.shell === undefined) {
+    // A byte order mark is valid only at the start of the file.
+    const mark = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+    content = mark + line + '\n' + text.slice(mark.length);
+  } else {
     const lines = text.split('\n');
-    const table = lines.findIndex(value => /^\s*\[/.test(value));
-    const candidates = lines.map((value, index) => ({ value, index }))
-      .filter(item => (table < 0 || item.index < table) && /^\s*shell\s*=/.test(item.value));
-    if (candidates.length !== 1 || !/^\s*shell\s*=\s*\[.*\]\s*(?:#.*)?$/.test(candidates[0].value)) {
+    const at = shellLine(lines);
+    if (at < 0 || !/^\s*shell\s*=\s*\[.*\]\s*(?:#.*)?$/.test(lines[at])) {
       throw new Error('Automatic installation supports a single-line top-level shell setting. Review a manual edit instead.');
     }
-    const comment = candidates[0].value.match(/\]\s*(#.*)$/)?.[1];
-    lines[candidates[0].index] = line + (comment ? ' ' + comment : '');
+    const comment = lines[at].match(/\]\s*(#.*)$/)?.[1];
+    lines[at] = line + (comment ? ' ' + comment : '');
     content = lines.join('\n');
   }
   const after = parseToml(content);
@@ -349,10 +365,38 @@ function onlyProfileEdited(content, options, savedCore) {
   } catch { return false; }
 }
 
+// An edited core config with its shell setting restored and every other line
+// kept, or null when the shell line is not the installed one. The manifest holds
+// only digests: the line is the installed one when it turns the saved copy back
+// into the installed content.
+function withoutShellHook(file, current, saved, installed) {
+  let parsed;
+  try { parsed = parseToml(current); } catch (error) {
+    throw new Error(`${file} is not valid TOML; fix it and run again. Nothing was changed.\n${error.message}`);
+  }
+  if (!Array.isArray(parsed.shell)) return null;
+  const separator = parsed.shell.indexOf('--');
+  let rebuilt;
+  try {
+    rebuilt = shellPatch(saved, parsed.shell.slice(0, separator), parsed.shell.slice(separator + 1)).content;
+  } catch { return null; } // A shell setting that no installation writes.
+  const lines = current.split('\n');
+  const at = shellLine(lines);
+  const rebuiltLines = rebuilt.split('\n');
+  if (hash(rebuilt) !== installed || at < 0 || lines[at] !== rebuiltLines[shellLine(rebuiltLines)]) return null;
+  const savedLines = saved.split('\n');
+  const original = savedLines[shellLine(savedLines)];
+  // The line may have moved: a byte order mark is valid only at the start of a
+  // file, and a carriage return only before a newline.
+  lines.splice(at, 1, ...(original === undefined ? [] : [original.replace(/^\uFEFF|\r$/g, '')]));
+  return lines.join('\n');
+}
+
 // Reverses applyInstall. Every file must still hold exactly what was installed,
-// except the OpenCode CLI preferences, which other programs rewrite, and, in an
+// except the OpenCode CLI preferences, which other programs rewrite, the core
+// configuration outside its shell line, which a person tunes, and, in an
 // upgrade, the retired claudeConfigDir field of the recorder configuration.
-// A later manual edit is never overwritten; nothing changes if one differs.
+// A later manual edit is never overwritten; nothing changes if another differs.
 function uninstall(prefix, { deactivate = true, run = execFileSync, upgrade } = {}) {
   const record = path.join(prefix, '.installation');
   let manifest;
@@ -378,11 +422,16 @@ function uninstall(prefix, { deactivate = true, run = execFileSync, upgrade } = 
       // OpenCode and the user rewrite the CLI preferences. Take out only the
       // tracker entry and keep every other change.
       if (file.path.endsWith(`${path.sep}opencode${path.sep}cli.json`)) {
-        return { path: file.path, before: withoutPlugin(file.path, current.content, path.join(prefix, 'integrations/opencode')) };
+        return { path: file.path, read: current.digest,
+          before: withoutPlugin(file.path, current.content, path.join(prefix, 'integrations/opencode')) };
+      }
+      if (index === coreIndex) {
+        const before = withoutShellHook(file.path, current.content, saved(index) || '', file.installed);
+        if (before !== null) return { path: file.path, before, read: current.digest };
       }
       throw new Error(`${file.path} changed after installation; restore it by hand. Nothing was changed.`);
     }
-    return { path: file.path, before: saved(index) };
+    return { path: file.path, before: saved(index), read: current.digest };
   });
   if (deactivate) {
     // Installations before the path unit have no herdr-resurrect.path.
@@ -392,6 +441,18 @@ function uninstall(prefix, { deactivate = true, run = execFileSync, upgrade } = 
     } catch { /* not installed by that version */ }
     run('systemctl', ['--user', 'disable', '--now', 'herdr-resurrect.service'],
       { stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
+  }
+  // Stopping the services takes time. Keep a file that was saved meanwhile.
+  const saving = steps.find(step => {
+    try { return readExisting(step.path).digest !== step.read; } catch { return true; }
+  });
+  if (saving) {
+    // Installations before the path unit enabled the service itself.
+    const unit = manifest.files.some(file => file.path.endsWith('.path'))
+      ? 'herdr-resurrect.path' : 'herdr-resurrect.service';
+    if (deactivate) run('systemctl', ['--user', 'enable', '--now', unit],
+      { stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
+    throw new Error(`${saving.path} changed during removal; run again. No file was changed.`);
   }
   for (const step of steps) {
     if (step.before === null) fs.rmSync(step.path, { force: true });
