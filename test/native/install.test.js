@@ -246,6 +246,30 @@ test('a removal writes nothing over a file saved while the services stop', t => 
   assert.ok(fs.existsSync(plan.prefix));
 });
 
+test('a removal restores a shell line from a CRLF core config as valid TOML', t => {
+  const { plan, configHome } = installedHome(t, { core: 'shell = ["fish"]\r\nnotes = false\r\n' });
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  const [shell, ...rest] = fs.readFileSync(file, 'utf8').split('\n');
+  fs.writeFileSync(file, rest.join('\n') + shell);
+  uninstall(plan.prefix, { run: () => {} });
+  assert.equal(fs.readFileSync(file, 'utf8'), 'notes = false\r\nshell = ["fish"]');
+});
+
+test('a removal turns recovery on again when a file cannot be read again', t => {
+  const { plan, configHome } = installedHome(t);
+  const file = path.join(configHome, 'herdr-core/config.toml');
+  t.mock.method(os, 'userInfo', () => ({ homedir: path.dirname(plan.home), username: 'test' }));
+  const calls = [];
+  const run = (command, args) => {
+    calls.push(args.join(' '));
+    fs.rmSync(file, { force: true });
+    fs.symlinkSync(plan.configFile, file);
+  };
+  assert.throws(() => uninstall(plan.prefix, { run }), /changed during removal/);
+  assert.equal(calls.at(-1), '--user enable --now herdr-resurrect.path');
+  assert.ok(fs.existsSync(plan.prefix));
+});
+
 test('service commands escape systemd expansion and do not save credentials', () => {
   const unit = serviceUnit({
     node: '/node', prefix: '/home/u/a%hb/$name', configFile: '/config', home: '/home/u',
